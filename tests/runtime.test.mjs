@@ -118,3 +118,51 @@ test('real MySQL radio and grid layout attributes match the original page across
   await act(async()=>app.unmount());
  }
 });
+
+test('fallback follow-up modal in runtime exposes accessible dialog and labeled textarea',async()=>{
+ const code='DIL.render(__dil.jsx("button",{onClick:()=>GenUI.issueNewTurn("继续解释两阶段提交")}, "继续提问"));';
+ const {root,app}=await mount({code});
+ const trigger=root.querySelector('button');
+ trigger.focus();
+ await click(trigger);
+ const dialog=root.ownerDocument.getElementById('offline-followup-prompt');
+ assert.ok(dialog,'expected #offline-followup-prompt dialog');
+ assert.equal(dialog.hasAttribute('open'),true);
+ assert.equal(dialog.hasAttribute('aria-label'),false);
+ const headingId=dialog.getAttribute('aria-labelledby');
+ const descId=dialog.getAttribute('aria-describedby');
+ assert.ok(headingId&&descId);
+ assert.ok(root.ownerDocument.getElementById(headingId)?.textContent.trim());
+ assert.ok(root.ownerDocument.getElementById(descId)?.textContent.includes('已保留原始提问'));
+ const textarea=dialog.querySelector('textarea');
+ assert.equal(textarea.value,'继续解释两阶段提交');
+ const label=dialog.querySelector(`label[for="${textarea.id}"]`);
+ assert.ok(label&&label.textContent.trim());
+ assert.equal(textarea.getAttribute('aria-describedby'),descId);
+ const closeBtn=dialog.querySelector('button[type="button"]');
+ assert.equal(closeBtn.textContent,'关闭');
+ closeBtn.click();
+ assert.equal(dialog.hasAttribute('open'),false);
+ assert.equal(root.ownerDocument.activeElement,trigger);
+ await act(async()=>app.unmount());
+});
+
+test('segmented-control forwards aria-label, aria-labelledby, and aria-describedby with fallback only when unlabeled',async()=>{
+ const code='DIL.render(__dil.jsx("box",null,'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"],"aria-label":"指标切换","aria-describedby":"metric-help"}),'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"],"aria-labelledby":"group-title","aria-label":"ignored-when-labelledby"}),'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"]})'+
+ '));';
+ const {root,app}=await mount({code});
+ const groups=root.querySelectorAll('[data-d-component="segmented-control"] [role="radiogroup"]');
+ assert.equal(groups.length,3);
+ assert.equal(groups[0].getAttribute('aria-label'),'指标切换');
+ assert.equal(groups[0].getAttribute('aria-describedby'),'metric-help');
+ assert.equal(groups[0].hasAttribute('aria-labelledby'),false);
+ assert.equal(groups[1].getAttribute('aria-labelledby'),'group-title');
+ assert.equal(groups[1].hasAttribute('aria-label'),false);
+ assert.equal(groups[2].getAttribute('aria-label'),'Options');
+ assert.equal(groups[2].hasAttribute('aria-labelledby'),false);
+ await act(async()=>app.unmount());
+});
+

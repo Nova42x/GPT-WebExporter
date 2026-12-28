@@ -2,6 +2,7 @@ import React, {useState,useContext,createContext} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {createComponents,captureStyleTemplates,copyTextLocally} from './components.js';
+import {createAccessibleDialog} from './accessible-dialog.js';
 export {captureStyleTemplates};
 const h=React.createElement;
 const RuntimeContext=createContext(null);
@@ -12,9 +13,16 @@ export function createRuntime(record={},templates={},options={}) {
   let rendered=null;
   const states=new Map(),unsupported=new Set(),actions=[];
   const onAction=payload=>{actions.push(payload);const handled=options.onAction?.(payload)===true;if(!handled&&payload.type==='followup'){
-    let panel=document.getElementById('offline-followup-prompt');
-    if(!panel){panel=document.createElement('dialog');panel.id='offline-followup-prompt';document.body.append(panel);}
-    panel.replaceChildren();const title=document.createElement('p');title.textContent='此操作需要生成新回复。已保留原始提问，可复制后返回原对话继续。';const text=document.createElement('textarea');text.value=payload.prompt||'';text.style.cssText='width:100%;min-height:160px';const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>panel.close?.();panel.append(title,text,close);if(panel.showModal)panel.showModal();else panel.setAttribute('open','');
+    createAccessibleDialog({
+      doc:document,
+      id:'offline-followup-prompt',
+      title:'原始后续提问',
+      description:'此操作需要生成新回复。已保留原始提问，可复制后返回原对话继续。',
+      field:{label:'后续提问内容',value:String(payload.prompt||''),style:'box-sizing:border-box;width:100%;min-height:160px'},
+      closeLabel:'关闭',
+      dialogStyle:'width:min(560px,90vw);padding:20px;border-radius:12px;border:1px solid #888',
+      removeOnClose:false,
+    }).open();
   }return handled;};
   const {registry,cleanHTML}=createComponents(templates,record,onAction);
   const DIL={

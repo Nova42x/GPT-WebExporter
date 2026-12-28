@@ -1,4 +1,5 @@
 import {inlineSvgUses} from './svg-assets.js';
+import {createAccessibleDialog} from './accessible-dialog.js';
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jsonForHtml = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -124,7 +125,7 @@ function frameBootstrap() {
   send('ready');
 }
 
-function archiveBootstrap() {
+function archiveBootstrap(createAccessibleDialog) {
   const data = JSON.parse(document.getElementById('archive-data').textContent);
   const frames = Array.from(document.querySelectorAll('.archive-frame'));
   const citationURLs=record=>{
@@ -152,19 +153,32 @@ function archiveBootstrap() {
     } else if(event.data.type==='open-link'&&allowedLinks[index].has(event.data.url)){
       window.open(event.data.url,'_blank','noopener,noreferrer');
     } else if(event.data.type==='followup'){
-      const dialog=document.createElement('dialog');dialog.style.cssText='width:min(560px,90vw);padding:20px;border-radius:12px;border:1px solid #888';
-      const explanation=document.createElement('p');explanation.textContent='已保留原始提问，可复制后返回原对话继续。';
-      const prompt=document.createElement('textarea');prompt.value=String(event.data.prompt||'');prompt.style.cssText='box-sizing:border-box;width:100%;min-height:180px';
-      const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(explanation,prompt,close);document.body.append(dialog);dialog.showModal();
+      createAccessibleDialog({
+        doc:document,
+        title:'原始后续提问',
+        description:'已保留原始提问，可复制后返回原对话继续。',
+        field:{label:'后续提问内容',value:String(event.data.prompt||''),style:'box-sizing:border-box;width:100%;min-height:180px'},
+        closeLabel:'关闭',
+        dialogStyle:'width:min(560px,90vw);padding:20px;border-radius:12px;border:1px solid #888',
+        removeOnClose:true,
+      }).open();
     }
   });
   document.getElementById('archive-print')?.addEventListener('click',()=>window.print());
   document.addEventListener('click',event=>{
     const image=event.target.closest?.('.archive-message img');
     if(!image?.src?.startsWith('data:'))return;
-    const dialog=document.createElement('dialog');dialog.style.cssText='max-width:94vw;max-height:94vh;padding:16px;border:1px solid #888;border-radius:12px';
-    const full=document.createElement('img');full.src=image.src;full.alt=image.alt;full.style.cssText='display:block;max-width:88vw;max-height:82vh;object-fit:contain';
-    const close=document.createElement('button');close.textContent='关闭';close.style.cssText='display:block;margin:12px auto 0';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(full,close);document.body.append(dialog);dialog.showModal();
+    const title=(image.alt||'').trim()||'图片预览';
+    const full=document.createElement('img');full.src=image.src;full.alt=image.alt||title;full.style.cssText='display:block;max-width:88vw;max-height:76vh;object-fit:contain';
+    createAccessibleDialog({
+      doc:document,
+      title,
+      content:full,
+      closeLabel:'关闭',
+      closeStyle:'display:block;margin:12px auto 0',
+      dialogStyle:'max-width:94vw;max-height:94vh;padding:16px;border:1px solid #888;border-radius:12px',
+      removeOnClose:true,
+    }).open();
   });
   document.getElementById('archive-theme')?.addEventListener('click',()=>{
     const theme=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
@@ -216,6 +230,6 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
   }
   const data={runtime:runtimeSource,css,resourceMap,templates,htmlAttrs:snapshot.htmlAttrs||{},components,frameBootstrap:`(${frameBootstrap.toString()})();`};
   const attrs=Object.entries(snapshot.htmlAttrs||{}).filter(([key])=>['class','lang','dir','data-theme','style'].includes(key)).map(([key,value])=>`${key}="${escapeHtml(value)}"`).join(' ');
-  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style>${css.replace(/<\/style/gi,'<\\/style')}\n${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>离线存档 · ${report.messages} 条消息 · ${report.interactive} 个交互回答</p><p><a href="${escapeHtml(snapshot.url)}" target="_blank" rel="noopener noreferrer">打开原对话</a></p><div class="archive-toolbar"><button id="archive-print">打印</button></div></header>${messages}<details class="archive-report"><summary>导出报告${report.warnings.length?`（${report.warnings.length} 项提示）`:''}</summary><p>保存资源 ${report.assets.saved} 项，失败 ${report.assets.failed} 项。当前选中对话分支；未生成的后续回复不在存档内。</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})();</script></body></html>`;
+  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style>${css.replace(/<\/style/gi,'<\\/style')}\n${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>离线存档 · ${report.messages} 条消息 · ${report.interactive} 个交互回答</p><p><a href="${escapeHtml(snapshot.url)}" target="_blank" rel="noopener noreferrer">打开原对话</a></p><div class="archive-toolbar"><button id="archive-print">打印</button></div></header>${messages}<details class="archive-report"><summary>导出报告${report.warnings.length?`（${report.warnings.length} 项提示）`:''}</summary><p>保存资源 ${report.assets.saved} 项，失败 ${report.assets.failed} 项。当前选中对话分支；未生成的后续回复不在存档内。</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})(${createAccessibleDialog.toString()});</script></body></html>`;
   return {html,report};
 }
