@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    name: Verify and package release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.validate_tag.outputs.tag }}
+      version: ${{ steps.validate_tag.outputs.version }}
+      artifact_name: ${{ steps.validate_tag.outputs.artifact_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag format
+        id: validate_tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag '$RELEASE_TAG'. Expected strict vX.Y.Z format."
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=release-${RELEASE_TAG}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Verify version parity
+        env:
+          RELEASE_TAG: ${{ steps.validate_tag.outputs.tag }}
+        run: npm run verify:version -- --require-tag --check-dist
+
+      - name: Package release archives and checksums
+        env:
+          RELEASE_TAG: ${{ steps.validate_tag.outputs.tag }}
+        run: |
+          npm run package:release -- --require-tag --out-dir release-dist
+          (cd release-dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.validate_tag.outputs.artifact_name }}
+          path: |
+            release-dist/GPT-WebExporter-${{ steps.validate_tag.outputs.tag }}.zip
+            release-dist/GPT-WebExporter-${{ steps.validate_tag.outputs.tag }}-source.zip
+            release-dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Attest and publish GitHub Release
+    needs: verify-and-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.verify-and-package.outputs.artifact_name }}
+          path: release-dist
+
+      - name: Verify artifact checksums
+        run: (cd release-dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-dist/GPT-WebExporter-${{ needs.verify-and-package.outputs.tag }}.zip
+            release-dist/GPT-WebExporter-${{ needs.verify-and-package.outputs.tag }}-source.zip
+            release-dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.verify-and-package.outputs.tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag '$RELEASE_TAG'. Expected strict vX.Y.Z format."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            "release-dist/GPT-WebExporter-${RELEASE_TAG}.zip" \
+            "release-dist/GPT-WebExporter-${RELEASE_TAG}-source.zip" \
+            "release-dist/SHA256SUMS.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "GPT-WebExporter ${RELEASE_TAG}" \
+            --notes "Release ${RELEASE_TAG} built and verified automatically. Verify downloads with \`sha256sum -c SHA256SUMS.txt\` or \`gh attestation verify\`." \
+            --verify-tag

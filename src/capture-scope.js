@@ -1,25 +1,42 @@
 // The active conversation DOM is the export boundary. Offscreen loaded messages
 // are included, but hidden panels and previously visited chats are excluded.
-export function isDisplayed(element) {
+export function isDisplayed(element, cache) {
+	const memo = cache instanceof Map ? cache : null;
+	const visited = [];
+	let visible = true;
 	for (let n = element; n?.nodeType === 1; n = n.parentElement) {
+		if (memo?.has(n)) {
+			visible = memo.get(n);
+			break;
+		}
+		visited.push(n);
 		if (
 			n.hidden ||
 			n.hasAttribute("inert") ||
 			n.getAttribute("aria-hidden") === "true"
-		)
-			return false;
+		) {
+			visible = false;
+			break;
+		}
 		const style = n.ownerDocument.defaultView?.getComputedStyle(n);
 		if (
 			style?.display === "none" ||
 			["hidden", "collapse"].includes(style?.visibility)
-		)
-			return false;
+		) {
+			visible = false;
+			break;
+		}
 	}
-	return true;
+	if (memo) {
+		for (const n of visited) memo.set(n, visible);
+	}
+	return visible;
 }
 export function displayedMessageRoots(document) {
+	const cache = new Map();
+	const displayed = (e) => isDisplayed(e, cache);
 	const mains = [...document.querySelectorAll('main,[role="main"]')].filter(
-		isDisplayed,
+		displayed,
 	);
 	const scope =
 		mains[0] ||
@@ -29,11 +46,11 @@ export function displayedMessageRoots(document) {
 		...scope.querySelectorAll("[data-content-search-unit-key]"),
 	].filter(
 		(e) =>
-			isDisplayed(e) &&
 			(e.querySelector("[data-conversation-role]") ||
 				/:(?:user|assistant)$/.test(
 					e.getAttribute("data-content-search-unit-key") || "",
-				)),
+				)) &&
+			displayed(e),
 	);
 	if (modern.length)
 		return [
@@ -50,10 +67,10 @@ export function displayedMessageRoots(document) {
 		...scope.querySelectorAll(
 			'article[data-testid^="conversation-turn"],article[data-turn]',
 		),
-	].filter(isDisplayed);
+	].filter(displayed);
 	if (articles.length) return articles;
 	return [...scope.querySelectorAll("[data-message-author-role]")].filter(
-		isDisplayed,
+		displayed,
 	);
 }
 export function restrictToCurrentMessages(

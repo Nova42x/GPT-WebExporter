@@ -3,9 +3,14 @@
 	"version": "0.1.4",
 	"private": true,
 	"type": "module",
+	"engines": {
+		"node": ">=22.0.0"
+	},
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"test": "node --test tests/*.test.mjs",
+		"verify:version": "node scripts/verify-version.mjs",
+		"package:release": "node scripts/package-release.mjs",
 		"lint": "biome lint .",
 		"format": "biome format --write .",
 		"format:check": "biome format .",

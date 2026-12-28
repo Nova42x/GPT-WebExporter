@@ -13,41 +13,41 @@ function put(object, key, value) {
 	});
 }
 
+const SIMPLE_ESCAPES = {
+	n: "\n",
+	r: "\r",
+	t: "\t",
+	b: "\b",
+	f: "\f",
+	v: "\v",
+	0: "\0",
+};
+const CLOSE_PAREN = /\s*\)/y;
+
 // A deliberately small JavaScript string-literal reader, not an evaluator.
 // JSON.parse handles the normal double-quoted React Router literals; this also
 // accepts single quotes and JS-only escapes used by equivalent bundlers.
-function readString(source, start) {
-	const quote = source[start];
-	if (quote !== '"' && quote !== "'") return null;
+function readStringEscaped(source, start, quote) {
 	let value = "";
+	let spanStart = start + 1;
+	const quoteCode = quote.charCodeAt(0);
 	for (let i = start + 1; i < source.length; i++) {
-		const char = source[i];
-		if (char === quote) return { value, end: i + 1 };
-		if (char !== "\\") {
-			value += char;
-			continue;
+		const code = source.charCodeAt(i);
+		if (code === quoteCode) {
+			if (i > spanStart) value += source.slice(spanStart, i);
+			return { value, end: i + 1 };
 		}
+		if (code !== 92) continue;
+		if (i > spanStart) value += source.slice(spanStart, i);
 		const escaped = source[++i];
 		if (escaped === undefined) return null;
-		const simple = {
-			n: "\n",
-			r: "\r",
-			t: "\t",
-			b: "\b",
-			f: "\f",
-			v: "\v",
-			0: "\0",
-		};
-		if (Object.hasOwn(simple, escaped)) {
-			value += simple[escaped];
-			continue;
-		}
-		if (escaped === "\n") continue;
-		if (escaped === "\r") {
+		if (Object.hasOwn(SIMPLE_ESCAPES, escaped)) {
+			value += SIMPLE_ESCAPES[escaped];
+		} else if (escaped === "\n") {
+			// Line continuation
+		} else if (escaped === "\r") {
 			if (source[i + 1] === "\n") i++;
-			continue;
-		}
-		if (escaped === "x" || escaped === "u") {
+		} else if (escaped === "x" || escaped === "u") {
 			let digits;
 			if (escaped === "u" && source[i + 1] === "{") {
 				const close = source.indexOf("}", i + 2);
@@ -60,14 +60,42 @@ function readString(source, start) {
 				i += size;
 				if (digits.length !== size) return null;
 			}
-			if (!/^[\da-f]+$/i.test(digits) || parseInt(digits, 16) > 0x10ffff)
-				return null;
-			value += String.fromCodePoint(parseInt(digits, 16));
-			continue;
+			if (!/^[\da-f]+$/i.test(digits)) return null;
+			const codePoint = parseInt(digits, 16);
+			if (codePoint > 0x10ffff) return null;
+			value += String.fromCodePoint(codePoint);
+		} else {
+			value += escaped;
 		}
-		value += escaped;
+		spanStart = i + 1;
 	}
 	return null;
+}
+
+function readString(source, start) {
+	const quote = source[start];
+	if (quote !== '"' && quote !== "'") return null;
+	if (quote === '"') {
+		let hasEscape = false;
+		for (let i = start + 1; i < source.length; i++) {
+			const code = source.charCodeAt(i);
+			if (code === 34) {
+				const end = i + 1;
+				if (!hasEscape) return { value: source.slice(start + 1, i), end };
+				try {
+					return { value: JSON.parse(source.slice(start, end)), end };
+				} catch {
+					return readStringEscaped(source, start, quote);
+				}
+			}
+			if (code === 92) {
+				hasEscape = true;
+				i++;
+			}
+		}
+		return null;
+	}
+	return readStringEscaped(source, start, quote);
 }
 
 function streamChunks(script, warnings) {
@@ -75,7 +103,14 @@ function streamChunks(script, warnings) {
 	const pattern = /\bstreamController\s*\.\s*enqueue\s*\(\s*/g;
 	for (const match of script.matchAll(pattern)) {
 		const literal = readString(script, match.index + match[0].length);
-		if (!literal || !/^\s*\)/.test(script.slice(literal.end))) {
+		if (!literal) {
+			warnings.push(
+				"A hydration enqueue argument was not a literal string; it was not executed.",
+			);
+			continue;
+		}
+		CLOSE_PAREN.lastIndex = literal.end;
+		if (!CLOSE_PAREN.test(script)) {
 			warnings.push(
 				"A hydration enqueue argument was not a literal string; it was not executed.",
 			);

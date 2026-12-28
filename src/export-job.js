@@ -6,6 +6,7 @@ const tabId = Number(new URL(location.href).searchParams.get("tab"));
 const job = crypto.randomUUID();
 let blobUrl,
 	filename,
+	sourceOrigin,
 	cancelled = false;
 const check = () => {
 	if (cancelled) throw new Error("导出已取消");
@@ -33,11 +34,7 @@ window.addEventListener("pagehide", () => {
 async function fetchAsset(url) {
 	check();
 	if (url.startsWith("data:")) return { dataUrl: url };
-	const page = await chrome.tabs.get(tabId);
-	if (
-		url.startsWith("blob:") ||
-		new URL(url).origin === new URL(page.url).origin
-	) {
+	if (url.startsWith("blob:") || new URL(url).origin === sourceOrigin) {
 		const response = await chrome.tabs.sendMessage(tabId, {
 			type: "archive-fetch-page-asset",
 			url,
@@ -69,9 +66,9 @@ async function fetchAsset(url) {
 try {
 	if (!Number.isInteger(tabId)) throw new Error("缺少对话标签页");
 	const sourceTab = await chrome.tabs.get(tabId);
-	const conversationId = new URL(sourceTab.url).pathname.match(
-		/\/c\/([^/?]+)/,
-	)?.[1];
+	const sourceUrl = new URL(sourceTab.url);
+	sourceOrigin = sourceUrl.origin;
+	const conversationId = sourceUrl.pathname.match(/\/c\/([^/?]+)/)?.[1];
 	if (conversationId)
 		await chrome.scripting.executeScript({
 			target: { tabId },
@@ -89,9 +86,12 @@ try {
 	});
 	if (!response?.ok) throw new Error(response?.error || "页面没有响应");
 	check();
-	const runtimeSource = await (
-		await fetch(chrome.runtime.getURL("runtime.js"))
-	).text();
+	const hasInteractive = response.snapshot.messages?.some(
+		(message) => message.component?.code,
+	);
+	const runtimeSource = hasInteractive
+		? await (await fetch(chrome.runtime.getURL("runtime.js"))).text()
+		: "";
 	const snapshot = { ...response.snapshot, document };
 	const { html, report } = await buildArchive(snapshot, {
 		runtimeSource,
@@ -102,12 +102,12 @@ try {
 	blobUrl = URL.createObjectURL(
 		new Blob([html], { type: "text/html;charset=utf-8" }),
 	);
-	filename =
-		Array.from(snapshot.title || "ChatGPT对话", (ch) =>
-			ch.charCodeAt(0) < 0x20 || '<>:"/\\|?*'.includes(ch) ? "_" : ch,
-		)
-			.join("")
-			.slice(0, 110) + ".html";
+	filename = `${Array.from(
+		(snapshot.title || "ChatGPT对话").replace(/[<>:"/\\|?*]/g, "_"),
+		(ch) => (ch.charCodeAt(0) <= 0x1f ? "_" : ch),
+	)
+		.join("")
+		.slice(0, 110)}.html`;
 	const downloadId = await download();
 	await chrome.runtime
 		.sendMessage({

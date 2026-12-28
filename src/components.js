@@ -262,7 +262,7 @@ const color = (v, kind = "text") =>
 				: v === kind || v === "default"
 					? `var(--color-${kind})`
 					: `var(--color-${kind}-${v})`;
-const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const own = (o, k) => Object.hasOwn(o, k);
 function cleanHTML(html, resources = {}) {
 	// Templates are page DOM, so remove active content and network-bearing URLs.
 	const doc = new DOMParser().parseFromString(
@@ -286,7 +286,86 @@ function cleanHTML(html, resources = {}) {
 	return doc.body.innerHTML;
 }
 
-function CodeBlock({ content, html, invocationId, language, resourceMap }) {
+const RADIO_GROUP_STYLE =
+	'[data-d-component="segmented-control"] [role="radio"],[data-d-component="radio"] [role="radio"]{min-width:24px;min-height:24px}[data-d-component="segmented-control"] [role="radio"]{min-height:32px}[data-d-component="segmented-control"] [role="radio"]:focus-visible,[data-d-component="radio"] [role="radio"]:focus-visible{outline:2px solid var(--color-border,currentColor);outline-offset:2px}';
+const getEnabledRadios = (group) =>
+	group
+		? [...group.querySelectorAll('[role="radio"]')].filter(
+				(radio) =>
+					!radio.disabled && radio.getAttribute("aria-disabled") !== "true",
+			)
+		: [];
+const syncRadioTabIndex = (group) => {
+	if (!group) return;
+	const radios = [...group.querySelectorAll('[role="radio"]')];
+	const enabled = getEnabledRadios(group);
+	const tabbable =
+		enabled.find((radio) => radio.getAttribute("aria-checked") === "true") ||
+		enabled[0] ||
+		null;
+	for (const radio of radios) radio.tabIndex = radio === tabbable ? 0 : -1;
+};
+const handleRadioGroupKeyDown = (e) => {
+	if (!["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(e.key))
+		return;
+	const enabled = getEnabledRadios(e.currentTarget);
+	if (!enabled.length) return;
+	const activeIndex = enabled.indexOf(e.target?.closest?.('[role="radio"]'));
+	const checkedIndex = enabled.findIndex(
+		(radio) => radio.getAttribute("aria-checked") === "true",
+	);
+	const cur = activeIndex >= 0 ? activeIndex : checkedIndex;
+	const step = ["ArrowUp", "ArrowLeft"].includes(e.key) ? -1 : 1;
+	const nextIndex =
+		cur < 0
+			? step > 0
+				? 0
+				: enabled.length - 1
+			: (cur + step + enabled.length) % enabled.length;
+	const next = enabled[nextIndex];
+	if (!next) return;
+	e.preventDefault();
+	for (const radio of e.currentTarget.querySelectorAll('[role="radio"]'))
+		radio.tabIndex = radio === next ? 0 : -1;
+	next.click();
+	next.focus();
+};
+const useRadioGroup = (ref) => {
+	React.useLayoutEffect(() => {
+		syncRadioTabIndex(ref.current);
+	});
+	return {
+		onKeyDown: handleRadioGroupKeyDown,
+		styleElement: h(
+			"style",
+			{ "data-offline-radio-style": "" },
+			RADIO_GROUP_STYLE,
+		),
+	};
+};
+const ICON_PATHS = {
+	check: "M20 6L9 17l-5-5",
+	x: "M6 6l12 12M18 6L6 18",
+	"chevron-down": "m6 9 6 6 6-6",
+	"chevron-up": "m6 15 6-6 6 6",
+	"arrow-down": "M12 4v16m-6-6 6 6 6-6",
+	"arrow-right": "M4 12h16m-6-6 6 6-6 6",
+	"arrow-right-left": "M3 7h18m-5-5 5 5-5 5M21 17H3m5-5-5 5 5 5",
+	clock: "M12 8v4l3 2",
+	"check-circle": "m8 12 3 3 5-6",
+	circle: "",
+	"circle-dot": "M12 12h.01",
+	database: "M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0Zm0 6c0 4 16 4 16 0",
+	lock: "M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5Z",
+};
+const CodeBlock = React.memo(function CodeBlock({
+	content,
+	html,
+	invocationId,
+	language,
+	cachedCleanHTML,
+	resourceMap,
+}) {
 	const ref = React.useRef(null),
 		[wrapped, setWrapped] = React.useState(false);
 	React.useEffect(() => {
@@ -352,7 +431,11 @@ function CodeBlock({ content, html, invocationId, language, resourceMap }) {
 		"data-offline-code-block": "",
 		onClick,
 		...(html
-			? { dangerouslySetInnerHTML: { __html: cleanHTML(html, resourceMap) } }
+			? {
+					dangerouslySetInnerHTML: {
+						__html: cachedCleanHTML(html, resourceMap),
+					},
+				}
 			: {
 					children: h(
 						"pre",
@@ -361,9 +444,8 @@ function CodeBlock({ content, html, invocationId, language, resourceMap }) {
 					),
 				}),
 	});
-}
-
-function Generic({ type, p = {}, children, cls, part, propsFor }) {
+});
+function Generic({ type, p = {}, children, propsFor, cls, part }) {
 	const inline = useContext(TextContext),
 		inSvg = useContext(SvgContext),
 		list = useContext(ListContext);
@@ -517,6 +599,130 @@ function Generic({ type, p = {}, children, cls, part, propsFor }) {
 	if (type === "code") return h("code", a, children);
 	return h(tag, a, children);
 }
+const Icon = React.memo(function Icon({
+	name,
+	size = 18,
+	color: co = "secondary",
+	templates,
+	cachedCleanHTML,
+	...p
+}) {
+	const html = templates.icons?.[name];
+	const style = {
+		color: color(co),
+		fontSize: size,
+		...(p.inline
+			? { display: "inline-block", verticalAlign: "text-bottom" }
+			: {}),
+	};
+	if (html)
+		return h("svg", {
+			"data-d-component": "icon",
+			...(p.inline ? { "data-d-inline": "" } : {}),
+			viewBox: "0 0 24 24",
+			width: "1em",
+			height: "1em",
+			fill: html.fill,
+			stroke: html.stroke || undefined,
+			strokeWidth: html.strokeWidth || undefined,
+			style,
+			dangerouslySetInnerHTML: {
+				__html: cachedCleanHTML(html.html, templates.resourceMap),
+			},
+		});
+	const round = ["clock", "check-circle", "circle-dot", "circle"].includes(
+		name,
+	);
+	return h(
+		"svg",
+		{
+			"data-d-component": "icon",
+			...(p.inline ? { "data-d-inline": "" } : {}),
+			viewBox: "0 0 24 24",
+			width: "1em",
+			height: "1em",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			style,
+		},
+		round && h("circle", { cx: 12, cy: 12, r: 9 }),
+		h("path", { d: ICON_PATHS[name] || ICON_PATHS["circle-dot"] }),
+	);
+});
+const MathBlock = React.memo(function MathBlock({
+	value,
+	block = true,
+	cls,
+	templates,
+	cachedCleanHTML,
+}) {
+	return h(block ? "div" : "span", {
+		className: cls("math"),
+		"data-d-component": "math",
+		...(block ? { "data-d-block": "" } : {}),
+		dir: "ltr",
+		...(templates.math?.[value]
+			? {
+					dangerouslySetInnerHTML: {
+						__html: cachedCleanHTML(
+							templates.math[value],
+							templates.resourceMap,
+						),
+					},
+				}
+			: { children: value }),
+	});
+});
+const ClientDefinedWidget = React.memo(function ClientDefinedWidget({
+	invocationId,
+	record,
+	templates,
+	registry,
+	cachedCleanHTML,
+}) {
+	const def = record.clientDefinedWidgets?.[invocationId];
+	const reference = record.contentReferences?.[def?.refIndex];
+	if (reference?.category === "code_block") {
+		const content = reference.data?.content || "";
+		const html = templates.codeBlocks?.[content];
+		return h(CodeBlock, {
+			content,
+			html,
+			invocationId,
+			language: reference.data?.language,
+			cachedCleanHTML,
+			resourceMap: templates.resourceMap,
+		});
+	}
+	if (reference?.category === "math")
+		return h(registry.math, {
+			value:
+				reference.data?.value ||
+				reference.data?.content ||
+				reference.matched_text,
+		});
+	const html = templates.widgetHtml?.[invocationId];
+	if (html)
+		return h("div", {
+			"data-offline-widget": invocationId,
+			dangerouslySetInnerHTML: {
+				__html: cachedCleanHTML(html, templates.resourceMap),
+			},
+		});
+	const result = record.appData?.opGenui?.componentResults?.[invocationId];
+	if (result?.type === "math" || def?.type === "math")
+		return h(registry.math, { value: result?.value || def?.value });
+	if (result?.type === "text" || def?.type === "text")
+		return h(registry.text, null, result?.value || def?.value);
+	return h(
+		"span",
+		{ "data-offline-widget": invocationId, "data-offline-pending": "" },
+		def?.label || "",
+	);
+});
 
 export function createComponents(
 	templates = {},
@@ -527,6 +733,15 @@ export function createComponents(
 		templates.classes?.[t]?.className ?? defaults[t]?.[1] ?? "";
 	const part = (n) => templates.parts?.[n] || partDefaults[n] || "";
 	const counts = new Map();
+	const htmlCache = new Map();
+	const cachedCleanHTML = (html, resources) => {
+		if (resources !== templates.resourceMap) return cleanHTML(html, resources);
+		const key = String(html);
+		if (htmlCache.has(key)) return htmlCache.get(key);
+		const cleaned = cleanHTML(html, resources);
+		htmlCache.set(key, cleaned);
+		return cleaned;
+	};
 	const registry = {};
 	function propsFor(type, p = {}) {
 		const a = { "data-d-component": type, className: cls(type) },
@@ -572,7 +787,7 @@ export function createComponents(
 						? 9999
 						: `var(--radius-${p.radius})`;
 		if (p.border) {
-			let b = p.border === true ? {} : p.border;
+			const b = p.border === true ? {} : p.border;
 			style.border = `${b.size ?? 1}px solid ${color(b.color, "border") || "var(--color-border)"}`;
 			a["data-d-has-border"] = "";
 		}
@@ -606,7 +821,7 @@ export function createComponents(
 	}
 	for (const type of Object.keys(defaults))
 		registry[type] = ({ children, ...p }) =>
-			h(Generic, { type, p, cls, part, propsFor }, children);
+			h(Generic, { type, p, propsFor, cls, part }, children);
 	registry.card = ({ children, ...p }) =>
 		h(
 			Generic,
@@ -619,9 +834,9 @@ export function createComponents(
 					padding: 4,
 					...p,
 				},
+				propsFor,
 				cls,
 				part,
-				propsFor,
 			},
 			children,
 		);
@@ -761,9 +976,13 @@ export function createComponents(
 		options = [],
 		size = "lg",
 		disabled = false,
+		"aria-label": ariaLabel,
+		"aria-labelledby": ariaLabelledBy,
+		"aria-describedby": ariaDescribedBy,
 	}) => {
 		const ref = React.useRef(null),
 			[position, setPosition] = React.useState({ left: 0, width: 0 });
+		const { onKeyDown, styleElement } = useRadioGroup(ref);
 		React.useLayoutEffect(() => {
 			void value;
 			void options;
@@ -776,23 +995,50 @@ export function createComponents(
 						: { left: active.offsetLeft, width: active.offsetWidth },
 				);
 		}, [value, options]);
+		const items = options.map((option) => ({
+			value:
+				typeof option === "object" && option !== null ? option.value : option,
+			label:
+				typeof option === "object" && option !== null ? option.label : option,
+			disabled: Boolean(
+				disabled ||
+					(typeof option === "object" && option !== null && option.disabled),
+			),
+		}));
+		const checkedIndex = items.findIndex(
+			(item) => !item.disabled && String(item.value) === String(value),
+		);
+		const tabbableIndex =
+			checkedIndex >= 0
+				? checkedIndex
+				: items.findIndex((item) => !item.disabled);
+		const hasLabelledBy =
+			typeof ariaLabelledBy === "string" && ariaLabelledBy.trim() !== "";
+		const hasLabel = typeof ariaLabel === "string" && ariaLabel.trim() !== "";
+		const groupAria = hasLabelledBy
+			? { "aria-labelledby": ariaLabelledBy }
+			: { "aria-label": hasLabel ? ariaLabel : "Options" };
+		if (typeof ariaDescribedBy === "string" && ariaDescribedBy.trim() !== "")
+			groupAria["aria-describedby"] = ariaDescribedBy;
 		return h(
 			"div",
 			{
 				"data-d-component": "segmented-control",
 				className: cls("segmented-control") || "SegmentedControl-H_wCVX",
 			},
+			styleElement,
 			h(
 				"div",
 				{
 					ref,
 					dir: "ltr",
 					role: "radiogroup",
-					"aria-label": "Options",
+					...groupAria,
 					className: part("segmentRoot") || "SegmentedControl-QpvYX9",
 					"data-pill": "",
 					"data-variant": "ghost",
 					"data-size": size,
+					onKeyDown,
 				},
 				h("div", {
 					className: part("segmentThumb") || "SegmentedControlThumb-q65vDK",
@@ -801,42 +1047,34 @@ export function createComponents(
 						transform: `translateX(${position.left}px)`,
 					},
 				}),
-				options.map((option, i) => {
-					const v = typeof option === "object" ? option.value : option,
-						label = typeof option === "object" ? option.label : option,
-						selected = String(v) === String(value);
+				items.map((item, i) => {
+					const selected = String(item.value) === String(value);
 					return h(
 						"button",
 						{
 							key: i,
 							type: "button",
 							role: "radio",
-							"aria-label": label,
+							"aria-label": item.label,
 							"aria-checked": selected,
 							"data-state": selected ? "on" : "off",
+							tabIndex: i === tabbableIndex ? 0 : -1,
 							className:
 								part("segmentOption") || "SegmentedControlOption-y4aI7a",
-							disabled: disabled || option.disabled,
-							onClick: () => onChange?.(v),
-							onKeyDown: (e) => {
-								if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
-									e.preventDefault();
-									const next =
-										options[
-											(i + (e.key === "ArrowLeft" ? -1 : 1) + options.length) %
-												options.length
-										];
-									onChange?.(typeof next === "object" ? next.value : next);
-								}
+							disabled: item.disabled,
+							onClick: () => {
+								if (!item.disabled) onChange?.(item.value);
 							},
 						},
-						h("span", { className: "relative" }, label),
+						h("span", { className: "relative" }, item.label),
 					);
 				}),
 			),
 		);
 	};
 	registry["radio-group"] = ({ children, ...p }) => {
+		const ref = React.useRef(null),
+			{ onKeyDown, styleElement } = useRadioGroup(ref);
 		const a = propsFor("radio-group", p);
 		a.role = "radiogroup";
 		a["aria-label"] = p["aria-label"] || "Options";
@@ -847,30 +1085,11 @@ export function createComponents(
 				: p.direction === "vertical"
 					? "col"
 					: p.direction || "col";
-		a.tabIndex = 0;
-		a.style.outline = "none";
 		delete a["data-d-direction"];
-		const onKeyDown = (e) => {
-			if (!["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(e.key))
-				return;
-			const buttons = [
-				...e.currentTarget.querySelectorAll('[role="radio"]:not(:disabled)'),
-			];
-			const cur = buttons.findIndex(
-				(b) => b.getAttribute("aria-checked") === "true",
-			);
-			const next =
-				(cur +
-					(["ArrowUp", "ArrowLeft"].includes(e.key) ? -1 : 1) +
-					buttons.length) %
-				buttons.length;
-			buttons[next]?.click();
-			buttons[next]?.focus();
-			e.preventDefault();
-		};
 		return h(
 			"div",
-			{ ...a, onKeyDown },
+			{ ...a, ref, onKeyDown },
+			styleElement,
 			h(RadioContext.Provider, { value: p }, children),
 		);
 	};
@@ -878,9 +1097,10 @@ export function createComponents(
 		const group = useContext(RadioContext),
 			id = useId(),
 			checked = String(group.value) === String(p.value),
-			state = checked ? "checked" : "unchecked";
+			state = checked ? "checked" : "unchecked",
+			isDisabled = Boolean(p.disabled || group.disabled);
 		const select = () => {
-			if (!p.disabled && !group.disabled) group.onChange?.(p.value);
+			if (!isDisabled) group.onChange?.(p.value);
 		};
 		return h(
 			"div",
@@ -902,8 +1122,8 @@ export function createComponents(
 							"data-state": state,
 							"data-radix-collection-item": "",
 							value: p.value,
-							tabIndex: checked ? 0 : -1,
-							disabled: p.disabled || group.disabled,
+							tabIndex: checked && !isDisabled ? 0 : -1,
+							disabled: isDisabled,
 							onClick: select,
 						},
 						checked &&
@@ -942,126 +1162,22 @@ export function createComponents(
 		"stop",
 	])
 		registry[t] = ({ children, ...p }) => h(t, p, children);
-	const iconPaths = {
-		check: "M20 6L9 17l-5-5",
-		x: "M6 6l12 12M18 6L6 18",
-		"chevron-down": "m6 9 6 6 6-6",
-		"chevron-up": "m6 15 6-6 6 6",
-		"arrow-down": "M12 4v16m-6-6 6 6 6-6",
-		"arrow-right": "M4 12h16m-6-6 6 6-6 6",
-		"arrow-right-left": "M3 7h18m-5-5 5 5-5 5M21 17H3m5-5-5 5 5 5",
-		clock: "M12 8v4l3 2",
-		"check-circle": "m8 12 3 3 5-6",
-		circle: "",
-		"circle-dot": "M12 12h.01",
-		database: "M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0Zm0 6c0 4 16 4 16 0",
-		lock: "M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5Z",
-	};
-	registry.icon = ({ name, size = 18, color: co = "secondary", ...p }) => {
-		const html = templates.icons?.[name];
-		const style = {
-			color: color(co),
-			fontSize: size,
-			...(p.inline
-				? { display: "inline-block", verticalAlign: "text-bottom" }
-				: {}),
-		};
-		if (html)
-			return h("svg", {
-				"data-d-component": "icon",
-				...(p.inline ? { "data-d-inline": "" } : {}),
-				viewBox: "0 0 24 24",
-				width: "1em",
-				height: "1em",
-				fill: html.fill,
-				stroke: html.stroke || undefined,
-				strokeWidth: html.strokeWidth || undefined,
-				style,
-				dangerouslySetInnerHTML: {
-					__html: cleanHTML(html.html, templates.resourceMap),
-				},
-			});
-		const round = ["clock", "check-circle", "circle-dot", "circle"].includes(
-			name,
-		);
-		return h(
-			"svg",
-			{
-				"data-d-component": "icon",
-				...(p.inline ? { "data-d-inline": "" } : {}),
-				viewBox: "0 0 24 24",
-				width: "1em",
-				height: "1em",
-				fill: "none",
-				stroke: "currentColor",
-				strokeWidth: 2,
-				strokeLinecap: "round",
-				strokeLinejoin: "round",
-				style,
-			},
-			round && h("circle", { cx: 12, cy: 12, r: 9 }),
-			h("path", { d: iconPaths[name] || iconPaths["circle-dot"] }),
-		);
-	};
-	registry.math = ({ value, block = true }) =>
-		h(block ? "div" : "span", {
-			className: cls("math"),
-			"data-d-component": "math",
-			...(block ? { "data-d-block": "" } : {}),
-			dir: "ltr",
-			...(templates.math?.[value]
-				? {
-						dangerouslySetInnerHTML: {
-							__html: cleanHTML(templates.math[value], templates.resourceMap),
-						},
-					}
-				: { children: value }),
-		});
+	registry.icon = (p) => h(Icon, { ...p, templates, cachedCleanHTML });
+	registry.math = (p) =>
+		h(MathBlock, { ...p, cls, templates, cachedCleanHTML });
 	registry.image = registry.img = ({ src, alt = "", ...p }) =>
 		h("img", {
 			...propsFor("image", p),
 			alt,
 			src: src?.startsWith("data:") ? src : templates.resourceMap?.[src],
 		});
-	registry.__chatgptClientDefinedWidget = ({ invocationId }) => {
-		const def = record.clientDefinedWidgets?.[invocationId];
-		const reference = record.contentReferences?.[def?.refIndex];
-		if (reference?.category === "code_block") {
-			const content = reference.data?.content || "";
-			const html = templates.codeBlocks?.[content];
-			return h(CodeBlock, {
-				content,
-				html,
-				invocationId,
-				language: reference.data?.language,
-				resourceMap: templates.resourceMap,
-			});
-		}
-		if (reference?.category === "math")
-			return h(registry.math, {
-				value:
-					reference.data?.value ||
-					reference.data?.content ||
-					reference.matched_text,
-			});
-		const html = templates.widgetHtml?.[invocationId];
-		if (html)
-			return h("div", {
-				"data-offline-widget": invocationId,
-				dangerouslySetInnerHTML: {
-					__html: cleanHTML(html, templates.resourceMap),
-				},
-			});
-		const result = record.appData?.opGenui?.componentResults?.[invocationId];
-		if (result?.type === "math" || def?.type === "math")
-			return h(registry.math, { value: result?.value || def?.value });
-		if (result?.type === "text" || def?.type === "text")
-			return h(registry.text, null, result?.value || def?.value);
-		return h(
-			"span",
-			{ "data-offline-widget": invocationId, "data-offline-pending": "" },
-			def?.label || "",
-		);
-	};
-	return { registry, counts, propsFor, cleanHTML, onAction };
+	registry.__chatgptClientDefinedWidget = (p) =>
+		h(ClientDefinedWidget, {
+			...p,
+			record,
+			templates,
+			registry,
+			cachedCleanHTML,
+		});
+	return { registry, counts, propsFor, cleanHTML: cachedCleanHTML, onAction };
 }

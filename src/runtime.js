@@ -1,6 +1,13 @@
-import React, { createContext, useContext, useState } from "react";
+import React, {
+	createContext,
+	useContext,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { createAccessibleDialog } from "./accessible-dialog.js";
 import {
 	captureStyleTemplates,
 	copyTextLocally,
@@ -12,12 +19,35 @@ export { captureStyleTemplates };
 const h = React.createElement;
 const RuntimeContext = createContext(null);
 
-const Cite = (props) => {
+function Cite(props) {
 	const { record, templates, registry, onAction } = useContext(RuntimeContext);
 	const [open, setOpen] = useState(false);
+	const wrapperRef = useRef(null);
+	const triggerRef = useRef(null);
 	const state =
 		record.appData?.opGenui?.componentResults?.[props.__resolutionId]?.state;
 	const items = state?.items || [];
+	useEffect(() => {
+		if (!open) return;
+		const doc = wrapperRef.current?.ownerDocument || document;
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				setOpen(false);
+				triggerRef.current?.focus();
+			}
+		};
+		const onPointerDown = (e) => {
+			if (wrapperRef.current && !wrapperRef.current.contains(e.target))
+				setOpen(false);
+		};
+		doc.addEventListener("keydown", onKeyDown);
+		doc.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			doc.removeEventListener("keydown", onKeyDown);
+			doc.removeEventListener("pointerdown", onPointerDown);
+		};
+	}, [open]);
 	if (!items.length)
 		return h(
 			"span",
@@ -28,30 +58,40 @@ const Cite = (props) => {
 		"span",
 		{
 			"data-offline-citation": "",
-			"data-d-component": "popover-trigger",
-			className: templates.classes?.["popover-trigger"]?.className || "",
-			role: "button",
-			tabIndex: 0,
-			"aria-expanded": open,
-			onClick: () => setOpen((o) => !o),
-			onKeyDown: (e) => {
-				if (e.key === "Enter" || e.key === " ") {
-					setOpen((o) => !o);
-					e.preventDefault();
-				}
-			},
+			ref: wrapperRef,
 			style: { position: "relative", display: "inline-block" },
 		},
 		h(
-			registry.badge,
-			{ color: "secondary", weight: "normal", inline: true },
-			items[0].source_label || "来源",
+			"button",
+			{
+				ref: triggerRef,
+				type: "button",
+				"data-d-component": "popover-trigger",
+				className: templates.classes?.["popover-trigger"]?.className || "",
+				"aria-expanded": open,
+				"aria-haspopup": "dialog",
+				onClick: () => setOpen((o) => !o),
+				style: {
+					padding: 0,
+					border: 0,
+					background: "transparent",
+					font: "inherit",
+					color: "inherit",
+					cursor: "pointer",
+				},
+			},
+			h(
+				registry.badge,
+				{ color: "secondary", weight: "normal", inline: true },
+				items[0].source_label || "来源",
+			),
 		),
 		open &&
 			h(
 				"span",
 				{
 					role: "dialog",
+					"aria-label": items[0].source_label || "引用来源",
 					style: {
 						display: "block",
 						position: "absolute",
@@ -87,9 +127,9 @@ const Cite = (props) => {
 				),
 			),
 	);
-};
+}
 
-const LearningQuiz = (props) => {
+function LearningQuiz(props) {
 	const ctx = useContext(RuntimeContext);
 	const { record, templates, registry, cleanHTML } = ctx;
 	const server =
@@ -114,18 +154,48 @@ const LearningQuiz = (props) => {
 		),
 		[complete, setComplete] = useState(server?.phase === "results"),
 		[hintOpen, setHintOpen] = useState(server?.hint_open || false);
+	const nativeTemplate = templates.quizTemplates?.[record.messageId];
+	const nativeSkeleton = React.useMemo(() => {
+		if (!nativeTemplate) return null;
+		// Keep the actual native widget skeleton: header navigation, rich prompt,
+		// circular option markers, feedback column, rounded card and footer.
+		const doc = new DOMParser().parseFromString(
+			cleanHTML(nativeTemplate, templates.resourceMap),
+			"text/html",
+		);
+		return doc.body.firstElementChild;
+	}, [nativeTemplate, cleanHTML, templates.resourceMap]);
 	const q = questions[index];
 	if (!q) return null;
+	const getCorrectValues = (item, includeLegacyAns = false) =>
+		item.correct_values ||
+		item.correctValues ||
+		(includeLegacyAns && item.ans != null ? [String(item.ans)] : []);
+	const isAnswerCorrect = (selectedValues, correctValues) =>
+		selectedValues.length === correctValues.length &&
+		selectedValues.every((v) => correctValues.includes(v));
+	const countCorrectAnswers = () =>
+		questions.filter((item, i) =>
+			isAnswerCorrect(answers[i] || [], getCorrectValues(item, false)),
+		).length;
+	const advanceQuiz = () => {
+		if (reviewedNow) {
+			if (index === questions.length - 1) setComplete(true);
+			else setIndex((i) => i + 1);
+		} else setReviewed((a) => ({ ...a, [index]: true }));
+	};
+	const resetQuiz = ({ resetHint = false, resetComplete = false } = {}) => {
+		setIndex(0);
+		setAnswers({});
+		setReviewed({});
+		if (resetHint) setHintOpen(false);
+		if (resetComplete) setComplete(false);
+	};
 	const choices = q.options || q.opts || [],
 		selected = answers[index] || [],
-		correct =
-			q.correct_values ||
-			q.correctValues ||
-			(q.ans != null ? [String(q.ans)] : []);
+		correct = getCorrectValues(q, true);
 	const reviewedNow = reviewed[index];
-	const isCorrect =
-		selected.length === correct.length &&
-		selected.every((x) => correct.includes(x));
+	const isCorrect = isAnswerCorrect(selected, correct);
 	const select = (value) =>
 		setAnswers((a) => ({
 			...a,
@@ -139,15 +209,18 @@ const LearningQuiz = (props) => {
 	const B = registry.box,
 		R = registry.row,
 		T = registry.text;
-	const nativeTemplate = templates.quizTemplates?.[record.messageId];
-	if (nativeTemplate) {
-		// Keep the actual native widget skeleton: header navigation, rich prompt,
-		// circular option markers, feedback column, rounded card and footer.
-		const doc = new DOMParser().parseFromString(
-				cleanHTML(nativeTemplate, templates.resourceMap),
-				"text/html",
-			),
-			card = doc.body.firstElementChild;
+	if (nativeSkeleton) {
+		const card = nativeSkeleton.cloneNode(true),
+			doc = card.ownerDocument;
+		const appendFeedbackParagraph = (parent, text) => {
+			const feedback = doc.createElement("p");
+			feedback.className = templates.classes?.text?.className || "";
+			feedback.setAttribute("data-d-component", "text");
+			feedback.setAttribute("data-d-size", "sm");
+			feedback.style.color = "var(--color-text-secondary)";
+			feedback.textContent = text;
+			parent.append(feedback);
+		};
 		const prompt = card.querySelector('[class*="MarkdownContent"]');
 		if (prompt) {
 			const p = prompt.querySelector("p") || prompt;
@@ -160,8 +233,7 @@ const LearningQuiz = (props) => {
 			n.querySelector('[class*="MarkdownContent"]'),
 		);
 		if (groups.length) {
-			const prototype = groups[0].parentElement,
-				optionsParent = prototype.parentElement;
+			const prototype = groups[0].parentElement;
 			const wrappers = groups.map((n) => n.parentElement);
 			const anchor = doc.createComment("offline-quiz-options");
 			prototype.before(anchor);
@@ -202,29 +274,15 @@ const LearningQuiz = (props) => {
 				}
 				for (const text of group.querySelectorAll('[data-d-component="text"]'))
 					if (text !== marker) text.remove();
-				if (reviewedNow && (answer || active) && o.feedback) {
-					const feedback = doc.createElement("p");
-					feedback.className = templates.classes?.text?.className || "";
-					feedback.setAttribute("data-d-component", "text");
-					feedback.setAttribute("data-d-size", "sm");
-					feedback.style.color = "var(--color-text-secondary)";
-					feedback.textContent = o.feedback;
-					label.parentElement.append(feedback);
-				}
+				if (reviewedNow && (answer || active) && o.feedback)
+					appendFeedbackParagraph(label.parentElement, o.feedback);
 				if (!reviewedNow) group.style.cursor = "pointer";
 				anchor.before(option);
 			});
 			anchor.remove();
 		}
 		if (complete) {
-			const score = questions.filter((item, i) => {
-				const correct = item.correct_values || item.correctValues || [];
-				const selected = answers[i] || [];
-				return (
-					selected.length === correct.length &&
-					selected.every((v) => correct.includes(v))
-				);
-			}).length;
+			const score = countCorrectAnswers();
 			(prompt.querySelector("p") || prompt).textContent =
 				`练习已完成：答对 ${score} / ${questions.length} 题`;
 			const currentOptions = [...card.querySelectorAll("[data-quiz-value]")];
@@ -238,10 +296,8 @@ const LearningQuiz = (props) => {
 						label = group.querySelector('[class*="MarkdownContent"]'),
 						marker = group.querySelector('[data-d-component="text"]'),
 						values = answers[i] || [],
-						correct = item.correct_values || item.correctValues || [],
-						ok =
-							values.length === correct.length &&
-							values.every((v) => correct.includes(v));
+						itemCorrect = getCorrectValues(item, false),
+						ok = isAnswerCorrect(values, itemCorrect);
 					group.removeAttribute("data-quiz-value");
 					group.setAttribute("role", "group");
 					group.removeAttribute("tabindex");
@@ -257,16 +313,12 @@ const LearningQuiz = (props) => {
 					for (const option of item.options || [])
 						if (
 							values.includes(option.value) ||
-							correct.includes(option.value)
-						) {
-							const feedback = doc.createElement("p");
-							feedback.className = templates.classes?.text?.className || "";
-							feedback.setAttribute("data-d-component", "text");
-							feedback.setAttribute("data-d-size", "sm");
-							feedback.style.color = "var(--color-text-secondary)";
-							feedback.textContent = `${correct.includes(option.value) ? "正确答案" : "你的回答"}：${option.label}。${option.feedback || ""}`;
-							label.parentElement.append(feedback);
-						}
+							itemCorrect.includes(option.value)
+						)
+							appendFeedbackParagraph(
+								label.parentElement,
+								`${itemCorrect.includes(option.value) ? "正确答案" : "你的回答"}：${option.label}。${option.feedback || ""}`,
+							);
 					parent.append(row);
 				});
 			}
@@ -331,19 +383,9 @@ const LearningQuiz = (props) => {
 			if (action === "next")
 				setIndex((i) => Math.min(i + 1, questions.length - 1));
 			if (action === "hint") setHintOpen((v) => !v);
-			if (action === "restart") {
-				setIndex(0);
-				setAnswers({});
-				setReviewed({});
-				setHintOpen(false);
-				setComplete(false);
-			}
-			if (action === "advance")
-				reviewedNow
-					? index === questions.length - 1
-						? setComplete(true)
-						: setIndex((i) => i + 1)
-					: setReviewed((a) => ({ ...a, [index]: true }));
+			if (action === "restart")
+				resetQuiz({ resetHint: true, resetComplete: true });
+			if (action === "advance") advanceQuiz();
 			if (action === "copy" || action === "share") {
 				void copyTextLocally(copiedText, e.currentTarget.ownerDocument).then(
 					(copied) =>
@@ -364,7 +406,7 @@ const LearningQuiz = (props) => {
 				onKeyDown: (e) => {
 					if (
 						(e.key === "Enter" || e.key === " ") &&
-						e.target.matches("[data-quiz-value]")
+						e.target.closest?.("[data-quiz-value]")
 					) {
 						nativeClick(e);
 						e.preventDefault();
@@ -382,13 +424,8 @@ const LearningQuiz = (props) => {
 							variant: "outline",
 							color: "secondary",
 							size: "sm",
-							onClick: () => {
-								setIndex(0);
-								setAnswers({});
-								setReviewed({});
-								setHintOpen(false);
-								setComplete(false);
-							},
+							onClick: () =>
+								resetQuiz({ resetHint: true, resetComplete: true }),
 						},
 						"重新练习",
 					),
@@ -432,31 +469,23 @@ const LearningQuiz = (props) => {
 		complete
 			? h(
 					B,
-					{ background: "surface-secondary", padding: 3, radius: "lg", gap: 2 },
+					{
+						background: "surface-secondary",
+						padding: 3,
+						radius: "lg",
+						gap: 2,
+					},
 					h(
 						T,
 						null,
-						`练习已完成：答对 ${
-							questions.filter((item, i) => {
-								const correct = item.correct_values || item.correctValues || [];
-								const values = answers[i] || [];
-								return (
-									values.length === correct.length &&
-									values.every((v) => correct.includes(v))
-								);
-							}).length
-						} / ${questions.length} 题`,
+						`练习已完成：答对 ${countCorrectAnswers()} / ${questions.length} 题`,
 					),
 					h(
 						registry.button,
 						{
 							variant: "outline",
-							onClick: () => {
-								setIndex(0);
-								setAnswers({});
-								setReviewed({});
-								setComplete(false);
-							},
+							onClick: () =>
+								resetQuiz({ resetHint: false, resetComplete: true }),
 						},
 						"重新练习",
 					),
@@ -556,12 +585,7 @@ const LearningQuiz = (props) => {
 							registry.button,
 							{
 								disabled: !reviewedNow && !selected.length,
-								onClick: () =>
-									reviewedNow
-										? index === questions.length - 1
-											? setComplete(true)
-											: setIndex((i) => i + 1)
-										: setReviewed((a) => ({ ...a, [index]: true })),
+								onClick: advanceQuiz,
 							},
 							reviewedNow ? "下一步" : "检查答案",
 						),
@@ -573,11 +597,7 @@ const LearningQuiz = (props) => {
 				{
 					variant: "outline",
 					color: "secondary",
-					onClick: () => {
-						setIndex(0);
-						setAnswers({});
-						setReviewed({});
-					},
+					onClick: () => resetQuiz({ resetHint: false, resetComplete: false }),
 				},
 				"重新练习",
 			),
@@ -593,7 +613,7 @@ const LearningQuiz = (props) => {
 				"继续练习",
 			),
 	);
-};
+}
 
 // Evaluated only inside the sandboxed archive frame. MV3 collection never
 // executes generated source. Hooks belong to genuine React function components.
@@ -606,25 +626,22 @@ export function createRuntime(record = {}, templates = {}, options = {}) {
 		actions.push(payload);
 		const handled = options.onAction?.(payload) === true;
 		if (!handled && payload.type === "followup") {
-			let panel = document.getElementById("offline-followup-prompt");
-			if (!panel) {
-				panel = document.createElement("dialog");
-				panel.id = "offline-followup-prompt";
-				document.body.append(panel);
-			}
-			panel.replaceChildren();
-			const title = document.createElement("p");
-			title.textContent =
-				"此操作需要生成新回复。已保留原始提问，可复制后返回原对话继续。";
-			const text = document.createElement("textarea");
-			text.value = payload.prompt || "";
-			text.style.cssText = "width:100%;min-height:160px";
-			const close = document.createElement("button");
-			close.textContent = "关闭";
-			close.onclick = () => panel.close?.();
-			panel.append(title, text, close);
-			if (panel.showModal) panel.showModal();
-			else panel.setAttribute("open", "");
+			createAccessibleDialog({
+				doc: document,
+				id: "offline-followup-prompt",
+				title: "原始后续提问",
+				description:
+					"此操作需要生成新回复。已保留原始提问，可复制后返回原对话继续。",
+				field: {
+					label: "后续提问内容",
+					value: String(payload.prompt || ""),
+					style: "box-sizing:border-box;width:100%;min-height:160px",
+				},
+				closeLabel: "关闭",
+				dialogStyle:
+					"width:min(560px,90vw);padding:20px;border-radius:12px;border:1px solid #888",
+				removeOnClose: false,
+			}).open();
 		}
 		return handled;
 	};
@@ -683,7 +700,7 @@ export function createRuntime(record = {}, templates = {}, options = {}) {
 	return {
 		element: h(
 			RuntimeContext.Provider,
-			{ value: { record, templates, registry, cleanHTML, onAction } },
+			{ value: { record, onAction, templates, registry, cleanHTML } },
 			rendered,
 		),
 		states,
