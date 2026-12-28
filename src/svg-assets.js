@@ -1,17 +1,23 @@
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
 const hrefOf = element => element.getAttribute('href') || element.getAttributeNS(XLINK, 'href') || element.getAttribute('xlink:href') || '';
-const cssUrls = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi;
-const hasExternalCssUrl = value => [...value.matchAll(cssUrls)].some(match => !/^(?:#|data:)/i.test(match[1] ?? match[2] ?? match[3]));
+export const createCssUrlRegex = () => /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi;
+const hasExternalCssUrl = value => [...value.matchAll(createCssUrlRegex())].some(match => !/^(?:#|data:)/i.test(match[1] ?? match[2] ?? match[3]));
 
-function dataText(url) {
+export function decodeDataUrlText(url) {
+  if (!url) return '';
   const comma = url.indexOf(',');
-  if (comma < 0 || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error('SVG sprite resource is not an SVG data URL');
+  if (comma < 0) throw new Error('Invalid data URL');
   if (/;base64$/i.test(url.slice(0, comma))) {
     const raw = atob(url.slice(comma + 1));
     return new TextDecoder().decode(Uint8Array.from(raw, character => character.charCodeAt(0)));
   }
   return decodeURIComponent(url.slice(comma + 1));
+}
+
+function dataText(url) {
+  if (!url || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error('SVG sprite resource is not an SVG data URL');
+  return decodeDataUrlText(url);
 }
 
 function copyAttributes(from, to, skipped = []) {
@@ -125,7 +131,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
         if (value !== attribute.value) element.setAttributeNS(attribute.namespaceURI, attribute.name, value);
       }
       for (const style of group.querySelectorAll('style')) {
-        const css = style.textContent.replace(/@import\b[^;]*;/gi, '').replace(cssUrls, (match, double, single, plain) => /^(?:#|data:)/i.test(double ?? single ?? plain) ? match : 'url("")');
+        const css = style.textContent.replace(/@import\b[^;]*;/gi, '').replace(createCssUrlRegex(), (match, double, single, plain) => /^(?:#|data:)/i.test(double ?? single ?? plain) ? match : 'url("")');
         style.textContent = rewriteLocalCss(css);
       }
     } catch (error) { failed(use, href, error); }

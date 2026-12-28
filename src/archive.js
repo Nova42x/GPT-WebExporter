@@ -1,4 +1,4 @@
-import {inlineSvgUses} from './svg-assets.js';
+import {createCssUrlRegex, decodeDataUrlText, inlineSvgUses} from './svg-assets.js';
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jsonForHtml = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -47,15 +47,15 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
       try {
         const url = new URL(match[1], base).href;
         const response = await fetchAsset(url);
-        const imported = await rewriteCss(response.text ?? decodeDataText(response.dataUrl), url, depth + 1);
+        const imported = await rewriteCss(response.text ?? decodeDataUrlText(response.dataUrl), url, depth + 1);
         replacement = match[2].trim() ? `@media ${match[2].trim()}{${imported}}` : imported;
       } catch (error) { report.warnings.push(`CSS import 未保存：${match[1]}（${error.message}）`); }
       text = text.replace(match[0], replacement);
     }
-    const refs = [...text.matchAll(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi)];
+    const refs = [...text.matchAll(createCssUrlRegex())];
     const replacements = await Promise.all(refs.map(async m => [m[0], await acquire(m[1] ?? m[2] ?? m[3], base, '样式资源')]));
     const map = new Map(replacements);
-    return text.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi, m => `url("${map.get(m) || ''}")`);
+    return text.replace(createCssUrlRegex(), m => `url("${map.get(m) || ''}")`);
   }
   const css = [];
   for (let i=0; i<snapshot.styles.length; i++) {
@@ -74,13 +74,6 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
     if (item.absoluteUrl) resourceMap[item.absoluteUrl] = item.dataUrl;
   }
   return {css:css.join('\n'),resourceMap};
-}
-
-function decodeDataText(url) {
-  if (!url) return '';
-  const comma = url.indexOf(',');
-  const bytes = Uint8Array.from(atob(url.slice(comma+1)), c => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
 }
 
 const ARCHIVE_CSS = `

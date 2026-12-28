@@ -29,3 +29,25 @@ test('没有源码时明确保留静态快照',async()=>{
   const {html,report}=await buildArchive(snapshot,{runtimeSource:'',fetchAsset:async()=>{}});
   assert.equal(report.interactive,0);assert.equal(report.static,2);assert.ok(report.warnings.length);assert.ok(html.includes('原版内容'));
 });
+test('@import 样式支持 base64 UTF-8、percent-encoded 与空 dataUrl',async()=>{
+  const snap=base();
+  snap.styles=[{href:'https://chatgpt.com/cdn/style/main.css',text:'@import "./b64.css";@import "./pct.css";@import "./empty.css";.base{color:red}'}];
+  const report={assets:{saved:0,failed:0},warnings:[]};
+  const b64Css='/* 中文注释 */.b64{background:url("../bg.png");content:"你好"}';
+  const pctCss='.pct{content:"世界 100%"}';
+  const result=await inlineResources(snap,async url=>{
+    if(url.endsWith('b64.css'))return {dataUrl:'data:text/css;charset=utf-8;base64,'+Buffer.from(b64Css,'utf8').toString('base64')};
+    if(url.endsWith('pct.css'))return {dataUrl:'data:text/css;charset=utf-8,'+encodeURIComponent(pctCss)};
+    if(url.endsWith('empty.css'))return {dataUrl:''};
+    if(url.endsWith('bg.png'))return {dataUrl:'data:image/png;base64,iVBORw0KGgo='};
+    throw new Error('unexpected url: '+url);
+  },report);
+  assert.ok(result.css.includes('/* 中文注释 */'));
+  assert.ok(result.css.includes('content:"你好"'));
+  assert.ok(result.css.includes('url("data:image/png;base64,iVBORw0KGgo=")'));
+  assert.ok(result.css.includes('content:"世界 100%"'));
+  assert.ok(result.css.includes('.base{color:red}'));
+  assert.equal(report.assets.saved,1);
+  assert.equal(report.assets.failed,0);
+  assert.deepEqual(report.warnings,[]);
+});
