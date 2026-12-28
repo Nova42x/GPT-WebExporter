@@ -118,3 +118,189 @@ test('real MySQL radio and grid layout attributes match the original page across
   await act(async()=>app.unmount());
  }
 });
+
+test('LearningQuiz native template branch scores, renders feedback paragraphs, advances, and resets without external fixtures',async()=>{
+ const nativeHtml=`<div data-d-has-border="true">
+  <header>
+   <button aria-label="上一题">Prev</button>
+   <span data-d-component="text">1/2</span>
+   <button aria-label="下一题">Next</button>
+   <button aria-label="提示">Hint</button>
+   <button aria-label="复制测验">Copy</button>
+   <button aria-label="分享">Share</button>
+  </header>
+  <div><div class="MarkdownContent"><p>Prompt</p></div></div>
+  <div class="options">
+   <div class="option-wrapper">
+    <div role="group">
+     <div class="circle"><span data-d-component="text">A</span></div>
+     <div class="option-body"><div class="MarkdownContent"><p>Choice</p></div></div>
+    </div>
+   </div>
+  </div>
+  <footer><button><span>检查答案</span></button></footer>
+ </div>`;
+ const record={
+  messageId:'synthetic-native-quiz',
+  code:'DIL.render(__dil.jsx(LearningQuiz,{__resolutionId:"quiz-1",title:"SQL Quiz"}));',
+  appData:{opGenui:{componentResults:{'quiz-1':{state:{questions:[
+   {
+    question:'Which clause filters rows?',
+    hint:'Think before GROUP BY',
+    correct_values:['B'],
+    options:[
+     {value:'A',label:'ORDER BY',feedback:'ORDER BY sorts output rows.'},
+     {value:'B',label:'WHERE',feedback:'WHERE filters rows before grouping.'},
+     {value:'C',label:'LIMIT',feedback:'LIMIT caps result count.'},
+    ],
+   },
+   {
+    question:'Select all DDL statements',
+    question_type:'multi_select',
+    correctValues:['X','Y'],
+    options:[
+     {value:'X',label:'CREATE',feedback:'CREATE defines schema objects.'},
+     {value:'Y',label:'ALTER',feedback:'ALTER modifies schema objects.'},
+     {value:'Z',label:'SELECT',feedback:'SELECT queries data.'},
+    ],
+   },
+  ]}}}}}
+ };
+ const localTemplates={classes:{text:{className:'quiz-text-sm'}},quizTemplates:{'synthetic-native-quiz':nativeHtml}};
+ let app;const root=setup();
+ await act(async()=>{app=mountArchivedComponent(root,record,localTemplates);});
+ const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
+ assert.ok(getQuiz().textContent.includes('1/2'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').disabled,true);
+
+ // Open hint, select an option, then verify external in-progress reset clears selection and closes hint
+ await click(getQuiz().querySelector('[aria-label="提示"]'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]').textContent,'Think before GROUP BY');
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'true');
+ await click(button(getQuiz(),'重新练习'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]'),null);
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'false');
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').disabled,true);
+
+ // Question 1: pick wrong answer A, open hint, check answer, verify feedback paragraphs
+ await click(getQuiz().querySelector('[aria-label="提示"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ const optAFeedback=getQuiz().querySelector('[data-quiz-value="A"] p[data-d-component="text"]');
+ const optBFeedback=getQuiz().querySelector('[data-quiz-value="B"] p[data-d-component="text"]');
+ const optCFeedback=getQuiz().querySelector('[data-quiz-value="C"] p[data-d-component="text"]');
+ assert.equal(optAFeedback.textContent,'ORDER BY sorts output rows.');
+ assert.equal(optAFeedback.className,'quiz-text-sm');
+ assert.equal(optAFeedback.getAttribute('data-d-size'),'sm');
+ assert.equal(optAFeedback.style.color,'var(--color-text-secondary)');
+ assert.equal(optBFeedback.textContent,'WHERE filters rows before grouping.');
+ assert.equal(optCFeedback,null);
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').textContent,'下一步');
+
+ // Advance to question 2 (multi_select with camelCase correctValues)
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.ok(getQuiz().textContent.includes('2/2'));
+ await click(getQuiz().querySelector('[data-quiz-value="X"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Y"]'));
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.equal(getQuiz().querySelector('[data-quiz-value="X"] p[data-d-component="text"]').textContent,'CREATE defines schema objects.');
+ assert.equal(getQuiz().querySelector('[data-quiz-value="Y"] p[data-d-component="text"]').textContent,'ALTER modifies schema objects.');
+
+ // Advance to completion summary and verify score + summary feedback paragraphs
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.ok(getQuiz().textContent.includes('练习已完成：答对 1 / 2 题'));
+ const summaryFeedback=[...getQuiz().querySelectorAll('p[data-d-component="text"][data-d-size="sm"]')];
+ assert.ok(summaryFeedback.some(p=>p.textContent==='你的回答：ORDER BY。ORDER BY sorts output rows.'&&p.className==='quiz-text-sm'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：WHERE。WHERE filters rows before grouping.'&&p.style.color==='var(--color-text-secondary)'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：CREATE。CREATE defines schema objects.'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：ALTER。ALTER modifies schema objects.'));
+
+ // Restart from completion footer button resets index, answers, reviewed, hintOpen, and complete
+ const restartBtn=getQuiz().querySelector('[data-offline-quiz-action="restart"]');
+ assert.equal(restartBtn.textContent,'重新练习');
+ await click(restartBtn);
+ assert.ok(getQuiz().textContent.includes('1/2'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]'),null);
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'false');
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').textContent,'检查答案');
+ await act(async()=>app.unmount());
+});
+
+test('LearningQuiz fallback React branch scores, advances, resets, and preserves legacy ans behavior',async()=>{
+ const record={
+  code:`DIL.render(__dil.jsx(LearningQuiz,{title:"Fallback Quiz",questions:[
+   {
+    question:"Single choice question",
+    correct_values:["B"],
+    options:[
+     {value:"A",label:"Wrong",feedback:"Not A"},
+     {value:"B",label:"Right",feedback:"Yes B"}
+    ]
+   },
+   {
+    question:"Multi choice question",
+    type:"multi_select",
+    correctValues:["X","Y"],
+    options:[
+     {value:"X",label:"First",feedback:"X ok"},
+     {value:"Y",label:"Second",feedback:"Y ok"},
+     {value:"Z",label:"Third",feedback:"Z no"}
+    ]
+   }
+  ]}));`
+ };
+ let app;const root=setup();
+ await act(async()=>{app=mountArchivedComponent(root,record,{});});
+ const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+
+ // Pick wrong option A, check answer, then reset via in-progress reset button
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('请对照解析查看正确答案'));
+ assert.ok(getQuiz().textContent.includes('Not A'));
+ await click(button(getQuiz(),'重新练习'));
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+
+ // Answer Q1 correctly and advance to Q2
+ await click(getQuiz().querySelector('[data-quiz-value="B"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('回答正确'));
+ await click(button(getQuiz(),'下一步'));
+ assert.ok(getQuiz().textContent.includes('2 / 2'));
+
+ // Answer Q2 (multi_select with toggle), check answer, and advance to completion
+ await click(getQuiz().querySelector('[data-quiz-value="X"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Z"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Z"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Y"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('回答正确'));
+ await click(button(getQuiz(),'下一步'));
+ assert.ok(getQuiz().textContent.includes('练习已完成：答对 2 / 2 题'));
+
+ // Reset from completion view returns to Q1
+ await click(button(getQuiz(),'重新练习'));
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+ await act(async()=>app.unmount());
+
+ // Verify legacy q.ans fallback stays active for single-question review while completion scoring keeps existing behavior
+ const legacyRecord={
+  code:`DIL.render(__dil.jsx(LearningQuiz,{title:"Legacy Ans Quiz",questions:[
+   {question:"Legacy question",ans:0,opts:["Zero","One"]}
+  ]}));`
+ };
+ const legacyRoot=setup();let legacyApp;
+ await act(async()=>{legacyApp=mountArchivedComponent(legacyRoot,legacyRecord,{});});
+ const legacyQuiz=()=>legacyRoot.querySelector('[data-offline-learning-quiz]');
+ await click(legacyQuiz().querySelector('[data-quiz-value="0"]'));
+ await click(button(legacyQuiz(),'检查答案'));
+ assert.ok(legacyQuiz().textContent.includes('回答正确'));
+ await click(button(legacyQuiz(),'下一步'));
+ assert.ok(legacyQuiz().textContent.includes('练习已完成：答对 0 / 1 题'));
+ await act(async()=>legacyApp.unmount());
+});
