@@ -19,8 +19,13 @@ export function sanitizeHtml(document, html) {
 // CSS URLs are acquired once per original absolute URL. Nothing is fetched by the archive.
 export async function inlineResources(snapshot, fetchAsset, report, progress = () => {}) {
   const cache = new Map();
+  const cssCache = new Map();
   let running=0;const queue=[];
-  const limited=async task=>{if(running>=6)await new Promise(resolve=>queue.push(resolve));running++;try{return await task();}finally{running--;queue.shift()?.();}};
+  const limited=async task=>{while(running>=6)await new Promise(resolve=>queue.push(resolve));running++;try{return await task();}finally{running--;queue.shift()?.();}};
+  const fetchCss = url => {
+    if (!cssCache.has(url)) cssCache.set(url, limited(() => fetchAsset(url)));
+    return cssCache.get(url);
+  };
   const acquire = (url, base, purpose) => {
     if (!url || /^(?:data:|#)/i.test(url)) return Promise.resolve(url);
     let absolute; try { absolute = new URL(url, base).href; } catch { return Promise.resolve(''); }
@@ -39,34 +44,52 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
     })());
     return cache.get(absolute);
   };
-  async function rewriteCss(text, base, depth = 0) {
+  async function rewriteCss(text, base, depth = 0, ancestors = new Set()) {
     if (depth > 8) { report.warnings.push('CSS import 层级过深，已停止递归'); return ''; }
     const imports = [...text.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?([^;]*);/gi)];
-    for (const match of imports) {
-      let replacement = '';
-      try {
-        const url = new URL(match[1], base).href;
-        const response = await fetchAsset(url);
-        const imported = await rewriteCss(response.text ?? decodeDataText(response.dataUrl), url, depth + 1);
-        replacement = match[2].trim() ? `@media ${match[2].trim()}{${imported}}` : imported;
-      } catch (error) { report.warnings.push(`CSS import 未保存：${match[1]}（${error.message}）`); }
-      text = text.replace(match[0], replacement);
+    if (imports.length) {
+      const resolved = await Promise.all(imports.map(async match => {
+        try {
+          const url = new URL(match[1], base).href;
+          if (ancestors.has(url)) return '';
+          const response = await fetchCss(url);
+          const nextAncestors = new Set(ancestors);
+          nextAncestors.add(url);
+          const imported = await rewriteCss(response.text ?? decodeDataText(response.dataUrl), url, depth + 1, nextAncestors);
+          return match[2].trim() ? `@media ${match[2].trim()}{${imported}}` : imported;
+        } catch (error) {
+          report.warnings.push(`CSS import 未保存：${match[1]}（${error.message}）`);
+          return '';
+        }
+      }));
+      let rebuilt = '', cursor = 0;
+      for (let i = 0; i < imports.length; i++) {
+        const match = imports[i];
+        rebuilt += text.slice(cursor, match.index) + resolved[i];
+        cursor = match.index + match[0].length;
+      }
+      text = rebuilt + text.slice(cursor);
     }
     const refs = [...text.matchAll(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi)];
     const replacements = await Promise.all(refs.map(async m => [m[0], await acquire(m[1] ?? m[2] ?? m[3], base, '样式资源')]));
     const map = new Map(replacements);
     return text.replace(/url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi, m => `url("${map.get(m) || ''}")`);
   }
-  const css = [];
-  for (let i=0; i<snapshot.styles.length; i++) {
-    const sheet = snapshot.styles[i];
-    progress(`保存样式 ${i+1}/${snapshot.styles.length}`);
+  let completedStyles = 0;
+  const css = (await Promise.all(snapshot.styles.map(async (sheet, i) => {
     try {
-      const text = sheet.text ?? (await fetchAsset(sheet.href)).text;
+      const href = sheet.href ? (snapshot.url ? new URL(sheet.href, snapshot.url).href : new URL(sheet.href).href) : sheet.href;
+      const text = sheet.text ?? (await fetchCss(href)).text;
       if (typeof text !== 'string') throw new Error('样式表不是文本');
-      css.push(await rewriteCss(text, sheet.href || snapshot.url));
-    } catch(error) { report.warnings.push(`样式表未保存：${sheet.href || i}（${error.message}）`); }
-  }
+      return await rewriteCss(text, href || snapshot.url, 0, href ? new Set([href]) : new Set());
+    } catch (error) {
+      report.warnings.push(`样式表未保存：${sheet.href || i}（${error.message}）`);
+      return null;
+    } finally {
+      completedStyles++;
+      progress(`保存样式 ${completedStyles}/${snapshot.styles.length}`);
+    }
+  }))).filter(item => item !== null);
   // Resources in current visible DOM also cover CSS backgrounds and attachments.
   const replacements = await Promise.all(snapshot.assets.map(async item => ({...item, dataUrl: await acquire(item.url, snapshot.url, item.kind || '图片')})));
   const resourceMap = Object.fromEntries(replacements.map(item => [item.url, item.dataUrl]));
@@ -206,6 +229,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
   const report = {version:1,exportedAt:new Date().toISOString(),messages:snapshot.messages.length,interactive:0,static:0,assets:{saved:0,failed:0},warnings:[...(snapshot.warnings||[])]};
   const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress);
   const components=[];
+  const spriteCache=new Map();
   const rewriteHtml = html => {
     const document = snapshot.document;
     if (!document) throw new Error('打包器需要 DOM document 以清理静态快照');
@@ -218,7 +242,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
       }
       e.removeAttribute('srcset');e.removeAttribute('loading');
     });
-    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url);
+    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url,spriteCache);
     report.warnings.push(...flattened.warnings);
     return flattened.html;
   };
