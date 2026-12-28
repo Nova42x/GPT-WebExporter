@@ -10,40 +10,81 @@ function put(object, key, value) {
   Object.defineProperty(object, String(key), { value, enumerable: true, writable: true, configurable: true });
 }
 
+const SIMPLE_ESCAPES = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
+const CLOSE_PAREN = /\s*\)/y;
+
 // A deliberately small JavaScript string-literal reader, not an evaluator.
 // JSON.parse handles the normal double-quoted React Router literals; this also
 // accepts single quotes and JS-only escapes used by equivalent bundlers.
-function readString(source, start) {
-  const quote = source[start];
-  if (quote !== '"' && quote !== "'") return null;
+function readStringEscaped(source, start, quote) {
   let value = '';
+  let spanStart = start + 1;
+  const quoteCode = quote.charCodeAt(0);
   for (let i = start + 1; i < source.length; i++) {
-    const char = source[i];
-    if (char === quote) return { value, end: i + 1 };
-    if (char !== '\\') { value += char; continue; }
+    const code = source.charCodeAt(i);
+    if (code === quoteCode) {
+      if (i > spanStart) value += source.slice(spanStart, i);
+      return { value, end: i + 1 };
+    }
+    if (code !== 92) continue;
+    if (i > spanStart) value += source.slice(spanStart, i);
     const escape = source[++i];
     if (escape === undefined) return null;
-    const simple = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
-    if (Object.hasOwn(simple, escape)) { value += simple[escape]; continue; }
-    if (escape === '\n') continue;
-    if (escape === '\r') { if (source[i + 1] === '\n') i++; continue; }
-    if (escape === 'x' || escape === 'u') {
+    if (Object.hasOwn(SIMPLE_ESCAPES, escape)) {
+      value += SIMPLE_ESCAPES[escape];
+    } else if (escape === '\n') {
+      // Line continuation
+    } else if (escape === '\r') {
+      if (source[i + 1] === '\n') i++;
+    } else if (escape === 'x' || escape === 'u') {
       let digits;
       if (escape === 'u' && source[i + 1] === '{') {
         const close = source.indexOf('}', i + 2);
         if (close < 0) return null;
-        digits = source.slice(i + 2, close); i = close;
+        digits = source.slice(i + 2, close);
+        i = close;
       } else {
         const size = escape === 'x' ? 2 : 4;
-        digits = source.slice(i + 1, i + 1 + size); i += size;
+        digits = source.slice(i + 1, i + 1 + size);
+        i += size;
         if (digits.length !== size) return null;
       }
-      if (!/^[\da-f]+$/i.test(digits) || parseInt(digits, 16) > 0x10ffff) return null;
-      value += String.fromCodePoint(parseInt(digits, 16)); continue;
+      if (!/^[\da-f]+$/i.test(digits)) return null;
+      const codePoint = parseInt(digits, 16);
+      if (codePoint > 0x10ffff) return null;
+      value += String.fromCodePoint(codePoint);
+    } else {
+      value += escape;
     }
-    value += escape;
+    spanStart = i + 1;
   }
   return null;
+}
+
+function readString(source, start) {
+  const quote = source[start];
+  if (quote !== '"' && quote !== "'") return null;
+  if (quote === '"') {
+    let hasEscape = false;
+    for (let i = start + 1; i < source.length; i++) {
+      const code = source.charCodeAt(i);
+      if (code === 34) {
+        const end = i + 1;
+        if (!hasEscape) return { value: source.slice(start + 1, i), end };
+        try {
+          return { value: JSON.parse(source.slice(start, end)), end };
+        } catch {
+          return readStringEscaped(source, start, quote);
+        }
+      }
+      if (code === 92) {
+        hasEscape = true;
+        i++;
+      }
+    }
+    return null;
+  }
+  return readStringEscaped(source, start, quote);
 }
 
 function streamChunks(script, warnings, locale) {
@@ -51,7 +92,12 @@ function streamChunks(script, warnings, locale) {
   const pattern = /\bstreamController\s*\.\s*enqueue\s*\(\s*/g;
   for (const match of script.matchAll(pattern)) {
     const literal = readString(script, match.index + match[0].length);
-    if (!literal || !/^\s*\)/.test(script.slice(literal.end))) {
+    if (!literal) {
+      warnings.push(t(locale, 'extractor.warningNonLiteralEnqueue'));
+      continue;
+    }
+    CLOSE_PAREN.lastIndex = literal.end;
+    if (!CLOSE_PAREN.test(script)) {
       warnings.push(t(locale, 'extractor.warningNonLiteralEnqueue'));
       continue;
     }

@@ -3,17 +3,40 @@ import {resolveLocale,t} from './i18n.js';
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
 const hrefOf = element => element.getAttribute('href') || element.getAttributeNS(XLINK, 'href') || element.getAttribute('xlink:href') || '';
-const cssUrls = /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi;
-const hasExternalCssUrl = value => [...value.matchAll(cssUrls)].some(match => !/^(?:#|data:)/i.test(match[1] ?? match[2] ?? match[3]));
+export const createCssUrlRegex = () => /url\(\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s)]*))\s*\)/gi;
+const localCssUrl = /url\(\s*(["']?)#([^)'"\s]+)\1\s*\)/gi;
+const hasExternalCssUrl = value => [...value.matchAll(createCssUrlRegex())].some(match => !/^(?:#|data:)/i.test(match[1] ?? match[2] ?? match[3]));
 
-function dataText(url, locale) {
+function collectLocalRefs(root, onRef) {
+  for (const element of [root, ...root.querySelectorAll('*')]) {
+    for (const attribute of element.attributes || []) {
+      const value = attribute.value;
+      if (element.localName !== 'use' && /^(?:href|xlink:href)$/i.test(attribute.name) && value.startsWith('#')) {
+        const id = value.slice(1);
+        if (id) onRef(id);
+      }
+      for (const match of value.matchAll(localCssUrl)) onRef(match[2]);
+    }
+    if (element.localName === 'style' && element.textContent) {
+      for (const match of element.textContent.matchAll(localCssUrl)) onRef(match[2]);
+    }
+  }
+}
+
+export function decodeDataUrlText(url) {
+  if (!url) return '';
   const comma = url.indexOf(',');
-  if (comma < 0 || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error(t(locale, 'svg.errorNotSvgDataUrl'));
+  if (comma < 0) throw new Error('Invalid data URL');
   if (/;base64$/i.test(url.slice(0, comma))) {
     const raw = atob(url.slice(comma + 1));
     return new TextDecoder().decode(Uint8Array.from(raw, character => character.charCodeAt(0)));
   }
   return decodeURIComponent(url.slice(comma + 1));
+}
+
+function dataText(url, locale) {
+  if (!url || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error(t(locale, 'svg.errorNotSvgDataUrl'));
+  return decodeDataUrlText(url);
 }
 
 function copyAttributes(from, to, skipped = []) {
@@ -29,11 +52,13 @@ function copyAttributes(from, to, skipped = []) {
  * HTML and XML are parsed in detached trees; no captured scripts execute.
  * Missing symbols become empty g elements and are reported, never remote uses.
  */
-export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = document.baseURI, locale) {
+export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = document.baseURI, spriteCacheOrLocale = new Map(), localeArg) {
+  const spriteCache = spriteCacheOrLocale instanceof Map ? spriteCacheOrLocale : new Map();
+  const locale = typeof spriteCacheOrLocale === 'string' ? spriteCacheOrLocale : localeArg;
   const activeLocale = resolveLocale({ locale, htmlLang: document?.documentElement?.lang });
   const template = document.createElement('template');
   template.innerHTML = html;
-  const warnings = [], spriteCache = new Map();
+  const warnings = [];
   let inlined = 0, missing = 0, sequence = 0;
   const Parser = document.defaultView?.DOMParser || globalThis.DOMParser;
   function resourceFor(href, absolute) {
@@ -51,17 +76,36 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
     if (hashAt < 0 || hashAt === absolute.length - 1) throw new Error(t(activeLocale, 'svg.errorNoSymbolFragment'));
     const symbolId = decodeURIComponent(absolute.slice(hashAt + 1));
     const sourceUrl = absolute.slice(0, hashAt);
-    let sprite = spriteCache.get(sourceUrl);
-    if (!sprite) {
+    let entry = spriteCache.get(sourceUrl);
+    if (!entry) {
       const dataUrl = resourceFor(href, absolute);
       if (!dataUrl) throw new Error(t(activeLocale, 'svg.errorSpriteNotSaved'));
-      sprite = new Parser().parseFromString(dataText(dataUrl, activeLocale), 'image/svg+xml');
+      const sprite = new Parser().parseFromString(dataText(dataUrl, activeLocale), 'image/svg+xml');
       if (sprite.querySelector('parsererror') || sprite.documentElement.localName !== 'svg') throw new Error(t(activeLocale, 'svg.errorSpriteParseFailed'));
-      spriteCache.set(sourceUrl, sprite);
+      const symbolsById = new Map();
+      for (const element of sprite.querySelectorAll('[id]')) {
+        const id = element.id || element.getAttribute('id');
+        if (id && !symbolsById.has(id)) symbolsById.set(id, element);
+      }
+      const defsById = new Map();
+      const defsStyles = [];
+      for (const defs of sprite.documentElement.children) {
+        if (defs.localName !== 'defs') continue;
+        for (const element of defs.querySelectorAll('[id]')) {
+          const id = element.id || element.getAttribute('id');
+          if (id && !defsById.has(id)) defsById.set(id, element);
+        }
+        for (const style of defs.querySelectorAll('style')) {
+          if (!style.id && !style.getAttribute('id')) defsStyles.push(style);
+        }
+      }
+      entry = { sprite, symbolsById, defsById, defsStyles };
+      spriteCache.set(sourceUrl, entry);
     }
-    const symbol = sprite.getElementById(symbolId) || [...sprite.querySelectorAll('[id]')].find(element => element.id === symbolId);
+    const { sprite, symbolsById, defsById, defsStyles } = entry;
+    const symbol = symbolsById.get(symbolId);
     if (!symbol) throw new Error(t(activeLocale, 'svg.errorSymbolMissing', { id: symbolId }));
-    return { sprite, symbol, sourceUrl, symbolId };
+    return { sprite, symbol, defsById, defsStyles, sourceUrl, symbolId };
   }
   function failed(use, href, error) {
     const group = document.createElementNS(SVG, 'g');
@@ -75,7 +119,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
     if (!href || href.startsWith('#') && !localSprite) return;
     try {
       const targetHref = href.startsWith('#') ? localSprite.sourceUrl + href : href;
-      const { sprite, symbol, sourceUrl, symbolId } = spriteFor(targetHref, base);
+      const { sprite, symbol, defsById, defsStyles, sourceUrl, symbolId } = spriteFor(targetHref, base);
       const identity = `${sourceUrl}#${symbolId}`;
       if (ancestors.has(identity) || ancestors.size > 30) throw new Error(t(activeLocale, 'svg.errorCyclicReference'));
       const nextAncestors = new Set(ancestors); nextAncestors.add(identity);
@@ -101,10 +145,30 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
         content.setAttribute('preserveAspectRatio', symbol.getAttribute('preserveAspectRatio') || 'xMidYMid meet');
         content.append(symbolGroup);
       }
-      // Sprite-level defs may contain gradients/clip paths referenced by paths.
-      // Copy them as inert data and give each expansion unique local IDs.
-      for (const defs of sprite.documentElement.children) if (defs.localName === 'defs') symbolGroup.append(document.importNode(defs, true));
       for (const child of symbol.childNodes) symbolGroup.append(document.importNode(child, true));
+      // Sprite-level defs may contain gradients/clip paths referenced by paths.
+      // Clone only referenced defs (including transitive chains) and unkeyed defs styles,
+      // then give each expansion unique local IDs.
+      if (defsById.size || defsStyles.length) {
+        const queue = [], queued = new Set(), referencedDefs = [];
+        const enqueue = id => {
+          if (id && !queued.has(id) && defsById.has(id)) { queued.add(id); queue.push(id); }
+        };
+        collectLocalRefs(symbolGroup, enqueue);
+        for (const style of defsStyles) collectLocalRefs(style, enqueue);
+        while (queue.length) {
+          const defElement = defsById.get(queue.shift());
+          referencedDefs.push(defElement);
+          collectLocalRefs(defElement, enqueue);
+        }
+        const topDefs = referencedDefs.filter(element => !referencedDefs.some(other => other !== element && other.contains(element)));
+        if (topDefs.length || defsStyles.length) {
+          const defs = document.createElementNS(SVG, 'defs');
+          for (const style of defsStyles) defs.append(document.importNode(style, true));
+          for (const defElement of topDefs) defs.append(document.importNode(defElement, true));
+          symbolGroup.prepend(defs);
+        }
+      }
       group.append(content);
       for (const element of group.querySelectorAll('script,foreignObject,iframe,object,embed')) element.remove();
       for (const element of [group, ...group.querySelectorAll('*')]) {
@@ -120,7 +184,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
       const prefix = `offline-svg-${++sequence}-`;
       const ids = new Map();
       for (const element of group.querySelectorAll('[id]')) { const id = element.id; ids.set(id, prefix + id); element.id = prefix + id; }
-      const rewriteLocalCss = value => value.replace(/url\(\s*(["']?)#([^)'"\s]+)\1\s*\)/g, (match, quote, id) => ids.has(id) ? `url(#${ids.get(id)})` : match);
+      const rewriteLocalCss = value => value.replace(localCssUrl, (match, quote, id) => ids.has(id) ? `url(#${ids.get(id)})` : match);
       for (const element of [group, ...group.querySelectorAll('*')]) for (const attribute of [...element.attributes]) {
         let value = attribute.value;
         if (/^(?:href|xlink:href)$/.test(attribute.name) && value.startsWith('#') && ids.has(value.slice(1))) value = '#' + ids.get(value.slice(1));
@@ -128,7 +192,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
         if (value !== attribute.value) element.setAttributeNS(attribute.namespaceURI, attribute.name, value);
       }
       for (const style of group.querySelectorAll('style')) {
-        const css = style.textContent.replace(/@import\b[^;]*;/gi, '').replace(cssUrls, (match, double, single, plain) => /^(?:#|data:)/i.test(double ?? single ?? plain) ? match : 'url("")');
+        const css = style.textContent.replace(/@import\b[^;]*;/gi, '').replace(createCssUrlRegex(), (match, double, single, plain) => /^(?:#|data:)/i.test(double ?? single ?? plain) ? match : 'url("")');
         style.textContent = rewriteLocalCss(css);
       }
     } catch (error) { failed(use, href, error); }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { inlineSvgUses } from '../src/svg-assets.js';
+import { buildArchive } from '../src/archive.js';
 
 const document = new JSDOM('', { url: 'https://chatgpt.com/c/example' }).window.document;
 const dataUrl = xml => 'data:image/svg+xml;base64,' + Buffer.from(xml).toString('base64');
@@ -83,4 +84,117 @@ test('real MySQL capture contains external icons that are all eliminated', async
   const fragment = document.createElement('template'); fragment.innerHTML = result.html;
   assert.equal([...fragment.content.querySelectorAll('use')].filter(element => !element.getAttribute('href')?.startsWith('#')).length, 0);
   assert.equal(result.missing, external.length);
+});
+
+test('shared spriteCache parses each sprite once across repeated inlineSvgUses and buildArchive calls', async () => {
+  const dom = new JSDOM('<!doctype html><html></html>', { url: 'https://chatgpt.com/c/example' });
+  const localDoc = dom.window.document;
+  const origParse = dom.window.DOMParser.prototype.parseFromString;
+  let parseCalls = 0;
+  dom.window.DOMParser.prototype.parseFromString = function (...args) {
+    parseCalls++;
+    return origParse.apply(this, args);
+  };
+  try {
+    const cache = new Map();
+    const first = inlineSvgUses(localDoc, '<svg><use href="/cdn/assets/icons.svg#code-light-20"/></svg>', resourceMap, localDoc.baseURI, cache);
+    const second = inlineSvgUses(localDoc, '<svg><use href="/cdn/assets/icons.svg#code-light-20"/></svg>', resourceMap, localDoc.baseURI, cache);
+    assert.equal(first.inlined, 1);
+    assert.equal(second.inlined, 1);
+    assert.equal(parseCalls, 1);
+
+    parseCalls = 0;
+    const { html } = await buildArchive({
+      document: localDoc,
+      title: 'Cache test',
+      url: 'https://chatgpt.com/c/example',
+      htmlAttrs: {},
+      styles: [],
+      assets: [{ url: '/cdn/assets/icons.svg', absoluteUrl: 'https://chatgpt.com/cdn/assets/icons.svg', kind: 'icon' }],
+      templates: {
+        widgetHtml: { w1: '<svg><use href="/cdn/assets/icons.svg#code-light-20"/></svg>' }
+      },
+      messages: [
+        { id: 'm1', role: 'user', html: '<svg><use href="/cdn/assets/icons.svg#code-light-20"/></svg>' },
+        { id: 'm2', role: 'assistant', html: '<svg><use href="/cdn/assets/icons.svg#code-light-20"/></svg>' }
+      ],
+      warnings: []
+    }, {
+      runtimeSource: '',
+      fetchAsset: async () => ({ dataUrl: dataUrl(sprite) })
+    });
+    assert.equal(parseCalls, 1);
+    assert.ok(html.includes('M1 2L3 4'));
+  } finally {
+    dom.window.DOMParser.prototype.parseFromString = origParse;
+  }
+});
+
+test('unreferenced sprite defs are omitted while direct url(#...), href, and style references are cloned and prefixed', () => {
+  const xml = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+      <linearGradient id="used-fill"><stop offset="0" stop-color="red"/></linearGradient>
+      <clipPath id="used-clip"><rect width="10" height="10"/></clipPath>
+      <path id="used-curve" d="M0 10 L10 10"/>
+      <linearGradient id="unused-grad"><stop offset="0" stop-color="blue"/></linearGradient>
+    </defs>
+    <symbol id="plain" viewBox="0 0 10 10"><path d="M0 0L10 10"/></symbol>
+    <symbol id="styled" viewBox="0 0 10 10">
+      <style>.s { clip-path: url(#used-clip); }</style>
+      <path class="s" d="M0 0L10 10" fill="url(#used-fill)"/>
+      <text><textPath xlink:href="#used-curve">hi</textPath></text>
+    </symbol>
+  </svg>`;
+  const map = { '/sprite.svg': dataUrl(xml) };
+
+  const plain = inlineSvgUses(document, '<svg><use href="/sprite.svg#plain"/></svg>', map);
+  assert.equal(plain.inlined, 1);
+  assert.ok(!plain.html.includes('<defs'));
+  assert.ok(!plain.html.includes('unused-grad'));
+
+  const styled = inlineSvgUses(document, '<svg><use href="/sprite.svg#styled"/><use href="/sprite.svg#styled"/></svg>', map);
+  assert.equal(styled.inlined, 2);
+  assert.ok(!styled.html.includes('unused-grad'));
+  assert.ok(styled.html.includes('id="offline-svg-1-used-fill"'));
+  assert.ok(styled.html.includes('fill="url(#offline-svg-1-used-fill)"'));
+  assert.ok(styled.html.includes('id="offline-svg-1-used-clip"'));
+  assert.ok(styled.html.includes('url(#offline-svg-1-used-clip)'));
+  assert.ok(styled.html.includes('id="offline-svg-1-used-curve"'));
+  assert.ok(styled.html.includes('href="#offline-svg-1-used-curve"'));
+  assert.ok(styled.html.includes('id="offline-svg-2-used-fill"'));
+  assert.ok(styled.html.includes('fill="url(#offline-svg-2-used-fill)"'));
+});
+
+test('transitive and cyclic defs chains are resolved safely and unkeyed defs styles are preserved', () => {
+  const xml = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+      <style>.cls-icon { fill: url(#grad-derived); }</style>
+      <linearGradient id="grad-base"><stop offset="0" stop-color="green"/></linearGradient>
+      <linearGradient id="grad-derived" href="#grad-base"/>
+      <linearGradient id="cycle-a" xlink:href="#cycle-b"/>
+      <linearGradient id="cycle-b" href="#cycle-a"/>
+      <linearGradient id="unused-other"><stop offset="0" stop-color="yellow"/></linearGradient>
+    </defs>
+    <symbol id="chained" viewBox="0 0 10 10"><path class="cls-icon" d="M0 0L5 5"/></symbol>
+    <symbol id="cyclic" viewBox="0 0 10 10"><path fill="url(#cycle-a)" d="M0 0L5 5"/></symbol>
+  </svg>`;
+  const map = { '/sprite.svg': dataUrl(xml) };
+
+  const chained = inlineSvgUses(document, '<svg><use href="/sprite.svg#chained"/></svg>', map);
+  assert.equal(chained.inlined, 1);
+  assert.ok(chained.html.includes('.cls-icon'));
+  assert.ok(chained.html.includes('id="offline-svg-1-grad-derived"'));
+  assert.ok(chained.html.includes('id="offline-svg-1-grad-base"'));
+  assert.ok(chained.html.includes('href="#offline-svg-1-grad-base"'));
+  assert.ok(chained.html.includes('url(#offline-svg-1-grad-derived)'));
+  assert.ok(!chained.html.includes('unused-other'));
+  assert.ok(!chained.html.includes('cycle-a'));
+
+  const cyclic = inlineSvgUses(document, '<svg><use href="/sprite.svg#cyclic"/></svg>', map);
+  assert.equal(cyclic.inlined, 1);
+  assert.ok(cyclic.html.includes('id="offline-svg-1-cycle-a"'));
+  assert.ok(cyclic.html.includes('id="offline-svg-1-cycle-b"'));
+  assert.ok(cyclic.html.includes('href="#offline-svg-1-cycle-b"'));
+  assert.ok(cyclic.html.includes('href="#offline-svg-1-cycle-a"'));
+  assert.ok(!cyclic.html.includes('unused-other'));
 });

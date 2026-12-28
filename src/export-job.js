@@ -7,7 +7,7 @@ applyI18nAttributes(document,msg,locale);
 const status=document.getElementById('status');
 const tabId=Number(new URL(location.href).searchParams.get('tab'));
 const job=crypto.randomUUID();
-let blobUrl,filename,cancelled=false;
+let blobUrl,filename,sourceOrigin,cancelled=false;
 const check=()=>{if(cancelled)throw new Error(msg('errorExportCancelled')||'Export cancelled');};
 const progress=text=>{check();status.textContent=text;};
 chrome.runtime.onMessage.addListener(message=>{if(message.type==='archive-progress'&&message.job===job)status.textContent=message.text;});
@@ -19,8 +19,7 @@ window.addEventListener('pagehide',()=>{if(blobUrl)URL.revokeObjectURL(blobUrl);
 async function fetchAsset(url){
   check();
   if(url.startsWith('data:'))return {dataUrl:url};
-  const page=await chrome.tabs.get(tabId);
-  if(url.startsWith('blob:')||new URL(url).origin===new URL(page.url).origin){
+  if(url.startsWith('blob:')||new URL(url).origin===sourceOrigin){
     const response=await chrome.tabs.sendMessage(tabId,{type:'archive-fetch-page-asset',url,locale});
     if(!response.ok)throw new Error(response.error);return response;
   }
@@ -34,13 +33,16 @@ async function fetchAsset(url){
 try{
   if(!Number.isInteger(tabId))throw new Error(msg('errorMissingTab')||'Missing conversation tab');
   const sourceTab=await chrome.tabs.get(tabId);
-  const conversationId=new URL(sourceTab.url).pathname.match(/\/c\/([^/?]+)/)?.[1];
+  const sourceUrl=new URL(sourceTab.url);
+  sourceOrigin=sourceUrl.origin;
+  const conversationId=sourceUrl.pathname.match(/\/c\/([^/?]+)/)?.[1];
   if(conversationId)await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:installTransportBridge,args:[{job,conversationId,messages:getTransportBridgeMessages(locale)}]});
   await chrome.scripting.executeScript({target:{tabId},files:['collector.js']});
   const response=await chrome.tabs.sendMessage(tabId,{type:'archive-collect-v2',job,locale});
   if(!response?.ok)throw new Error(response?.error||msg('errorNoPageResponse')||'Page did not respond');
   check();
-  const runtimeSource=await (await fetch(chrome.runtime.getURL('runtime.js'))).text();
+  const hasInteractive=response.snapshot.messages?.some(message=>message.component?.code);
+  const runtimeSource=hasInteractive?await (await fetch(chrome.runtime.getURL('runtime.js'))).text():'';
   const snapshot={...response.snapshot,document,locale};
   const {html,report}=await buildArchive(snapshot,{runtimeSource,fetchAsset,onProgress:progress,locale});
   check();blobUrl=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));

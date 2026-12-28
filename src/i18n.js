@@ -74,7 +74,14 @@ const MESSAGES = {
     'archive.reportDetails': 'Saved {saved} resources, {failed} failed. Currently selected conversation branch; ungenerated follow-up replies are not included in the archive.',
     'archive.unsupportedComponents': 'Unsupported components: ',
     'archive.fallbackErrorPrefix': 'Interactive component failed to start; showing the saved native snapshot: ',
+    'archive.followupTitle': 'Original follow-up prompt',
     'archive.followupPrompt': 'The original follow-up prompt has been preserved. Copy it and return to the original conversation to continue.',
+    'archive.followupFieldLabel': 'Follow-up prompt',
+    'archive.copyPrompt': 'Copy prompt',
+    'archive.copied': 'Copied',
+    'archive.copyFailedManual': 'Copy failed. Press Ctrl+C / Cmd+C to copy manually.',
+    'archive.imagePreview': 'Image preview',
+    'archive.viewFullImage': 'View full image',
 
     'codeBlock.enableWrap': 'Enable word wrap',
     'codeBlock.disableWrap': 'Disable word wrap',
@@ -84,6 +91,7 @@ const MESSAGES = {
     'runtime.followupNotice': 'This action requires generating a new reply. The original prompt has been preserved so you can copy it and continue in the original conversation.',
     'runtime.citationInRecord': 'Citation preserved in the original record',
     'runtime.citationSource': 'Source',
+    'runtime.citationDialogLabel': 'Citation source',
     'runtime.errorNoRender': 'Component source did not call DIL.render',
     'runtime.errorRenderFailed': 'Interactive component failed to load: {message}',
 
@@ -178,7 +186,14 @@ const MESSAGES = {
     'archive.reportDetails': '保存资源 {saved} 项，失败 {failed} 项。当前选中对话分支；未生成的后续回复不在存档内。',
     'archive.unsupportedComponents': '尚未支持的组件：',
     'archive.fallbackErrorPrefix': '交互组件启动失败，显示保存时的原版快照：',
+    'archive.followupTitle': '原始后续提问',
     'archive.followupPrompt': '已保留原始提问，可复制后返回原对话继续。',
+    'archive.followupFieldLabel': '后续提问内容',
+    'archive.copyPrompt': '复制提问',
+    'archive.copied': '已复制',
+    'archive.copyFailedManual': '复制失败，请按 Ctrl+C / Cmd+C 手动复制',
+    'archive.imagePreview': '图片预览',
+    'archive.viewFullImage': '查看大图',
 
     'codeBlock.enableWrap': '启用自动换行',
     'codeBlock.disableWrap': '禁用自动换行',
@@ -188,6 +203,7 @@ const MESSAGES = {
     'runtime.followupNotice': '此操作需要生成新回复。已保留原始提问，可复制后返回原对话继续。',
     'runtime.citationInRecord': '引用保留在原始记录中',
     'runtime.citationSource': '来源',
+    'runtime.citationDialogLabel': '引用来源',
     'runtime.errorNoRender': '组件源码没有调用 DIL.render',
     'runtime.errorRenderFailed': '交互组件加载失败：{message}',
 
@@ -264,7 +280,14 @@ export function getArchiveBootstrapMessages(locale) {
   return {
     unsupportedComponents: t(locale, 'archive.unsupportedComponents'),
     fallbackErrorPrefix: t(locale, 'archive.fallbackErrorPrefix'),
+    followupTitle: t(locale, 'archive.followupTitle'),
     followupPrompt: t(locale, 'archive.followupPrompt'),
+    followupFieldLabel: t(locale, 'archive.followupFieldLabel'),
+    copyPrompt: t(locale, 'archive.copyPrompt'),
+    copied: t(locale, 'archive.copied'),
+    copyFailedManual: t(locale, 'archive.copyFailedManual'),
+    openOriginal: t(locale, 'archive.openOriginal'),
+    imagePreview: t(locale, 'archive.imagePreview'),
     close: t(locale, 'common.close'),
   };
 }
