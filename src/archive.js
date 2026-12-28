@@ -90,6 +90,7 @@ html,body{margin:0;min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto
 .archive-header h1{font-size:22px;margin:0 0 8px}.archive-header p,.archive-report{font-size:13px;color:var(--color-text-secondary,#b4b4b4);line-height:1.7}
 .archive-message{margin:24px 0 40px;min-width:0}.archive-role{font-size:12px;opacity:.65;margin:0 0 12px}.archive-user{padding:0;background:none;max-width:100%;margin-left:auto}
 .archive-frame{display:block;border:0;width:100%;min-height:300px;color-scheme:normal;background:transparent;overflow:hidden}.archive-frame[hidden]{display:none}.archive-message img{max-width:100%;height:auto}
+.archive-image-trigger{display:inline-block;padding:0;border:0;background:transparent;color:inherit;max-width:100%;cursor:zoom-in;line-height:0;border-radius:4px}.archive-image-trigger:focus-visible{outline:2px solid var(--color-text,var(--color-text-primary,#0d0d0d));outline-offset:2px}
 .archive-report{border-top:1px solid var(--color-border,#444);padding-top:16px}.archive-static-warning{font-size:12px;color:#d99b30;margin-bottom:10px}
 .archive-toolbar{display:flex;gap:8px;margin-top:12px}.archive-toolbar button{background:transparent;color:inherit;border:1px solid var(--color-border,#666);border-radius:8px;padding:5px 10px;cursor:pointer}
 @media(max-width:600px){.archive-shell{padding:16px 12px 48px}.archive-user{max-width:95%}}@media print{.archive-toolbar{display:none}}
@@ -160,11 +161,12 @@ function archiveBootstrap() {
   });
   document.getElementById('archive-print')?.addEventListener('click',()=>window.print());
   document.addEventListener('click',event=>{
-    const image=event.target.closest?.('.archive-message img');
-    if(!image?.src?.startsWith('data:'))return;
+    const trigger=event.target.closest?.('.archive-message button.archive-image-trigger');
+    const image=trigger?.querySelector('img');
+    if(!/^data:/i.test(image?.src||''))return;
     const dialog=document.createElement('dialog');dialog.style.cssText='max-width:94vw;max-height:94vh;padding:16px;border:1px solid #888;border-radius:12px';
     const full=document.createElement('img');full.src=image.src;full.alt=image.alt;full.style.cssText='display:block;max-width:88vw;max-height:82vh;object-fit:contain';
-    const close=document.createElement('button');close.textContent='关闭';close.style.cssText='display:block;margin:12px auto 0';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(full,close);document.body.append(dialog);dialog.showModal();
+    const close=document.createElement('button');close.type='button';close.textContent='关闭';close.style.cssText='display:block;margin:12px auto 0';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{dialog.remove();if(trigger.isConnected)trigger.focus();});dialog.append(full,close);document.body.append(dialog);dialog.showModal();
   });
   document.getElementById('archive-theme')?.addEventListener('click',()=>{
     const theme=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
@@ -182,7 +184,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
   const report = {version:1,exportedAt:new Date().toISOString(),messages:snapshot.messages.length,interactive:0,static:0,assets:{saved:0,failed:0},warnings:[...(snapshot.warnings||[])]};
   const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress);
   const components=[];
-  const rewriteHtml = html => {
+  const rewriteHtml = (html, {wrapImages = false} = {}) => {
     const document = snapshot.document;
     if (!document) throw new Error('打包器需要 DOM document 以清理静态快照');
     const template=document.createElement('template');template.innerHTML=sanitizeHtml(document,html);
@@ -194,12 +196,24 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
       }
       e.removeAttribute('srcset');e.removeAttribute('loading');
     });
+    if (wrapImages) {
+      for (const img of [...template.content.querySelectorAll('img')]) {
+        const src = img.getAttribute('src') || '';
+        if (!/^data:/i.test(src) || img.closest('a,button')) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'archive-image-trigger';
+        if (!(img.getAttribute('alt') || '').trim()) button.setAttribute('aria-label', '查看大图');
+        img.before(button);
+        button.append(img);
+      }
+    }
     const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url);
     report.warnings.push(...flattened.warnings);
     return flattened.html;
   };
   const messages=snapshot.messages.map(message=>{
-    const fallback=rewriteHtml(message.html);
+    const fallback=rewriteHtml(message.html,{wrapImages:true});
     const role=message.role==='user'?'你':'ChatGPT';
     const record=message.component;
     if(record?.code && runtimeSource){

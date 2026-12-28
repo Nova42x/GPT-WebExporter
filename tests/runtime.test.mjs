@@ -60,10 +60,10 @@ test('follow-up buttons expose the complete original prompt locally and citation
  const actions=[],{root,app}=await mount(records[4],{onAction:a=>actions.push(a)});
  await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(actions.length,1);assert.ok(actions[0].prompt.includes('两阶段提交'));
  assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[0].prompt);
- const cite=root.querySelector('[data-offline-citation]');await click(cite);assert.ok(cite.querySelector('a[href^="https://dev.mysql.com/"]'));await act(async()=>app.unmount());
+ const cite=root.querySelector('[data-offline-citation]');await click(cite.querySelector('button'));assert.ok(cite.querySelector('a[href^="https://dev.mysql.com/"]'));await act(async()=>app.unmount());
 });
 test('a handled open-link action reaches the parent callback and follow-ups remain local',{skip:!available},async()=>{
- const actions=[],{root,app}=await mount(records[4],{onAction:a=>{actions.push(a);return a.type==='open-link';}});const cite=root.querySelector('[data-offline-citation]');await click(cite);await click(cite.querySelector('a'));assert.equal(actions[0].type,'open-link');assert.ok(actions[0].url.startsWith('https://dev.mysql.com/'));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt'),null);await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[1].prompt);await act(async()=>app.unmount());
+ const actions=[],{root,app}=await mount(records[4],{onAction:a=>{actions.push(a);return a.type==='open-link';}});const cite=root.querySelector('[data-offline-citation]');await click(cite.querySelector('button'));await click(cite.querySelector('a'));assert.equal(actions[0].type,'open-link');assert.ok(actions[0].url.startsWith('https://dev.mysql.com/'));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt'),null);await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[1].prompt);await act(async()=>app.unmount());
 });
 test('React render failure calls onError and never reports onReady',async()=>{
  const errors=[],ready=[];const root=setup(),previous=console.error;console.error=()=>{};try{await act(async()=>mountArchivedComponent(root,{code:'DIL.render(__dil.jsx(()=>{throw new Error("broken fixture")}));'}, {},{onError:e=>errors.push(e),onReady:r=>ready.push(r)}));}finally{console.error=previous;}assert.equal(errors.length,1);assert.equal(ready.length,0);assert.ok(root.querySelector('[data-offline-runtime-error]'));
@@ -85,7 +85,56 @@ test('SQL copy falls back to selected textarea and local copy command when clipb
 });
 test('citation popover does not emit executable or local-file URLs',async()=>{
  const {root,app}=await mount({code:'DIL.render(__dil.jsx(Cite,{__resolutionId:"cite"}));',appData:{opGenui:{componentResults:{cite:{state:{items:[{url:'javascript:alert(1)',source_label:'source',title:'bad'},{url:'file:///C:/private',title:'local'},{url:'https://example.com/source',title:'valid'}]}}}}}});
- await click(root.querySelector('[data-offline-citation]'));assert.deepEqual([...root.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')),['https://example.com/source']);await act(async()=>app.unmount());
+ await click(root.querySelector('[data-offline-citation] button'));assert.deepEqual([...root.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')),['https://example.com/source']);await act(async()=>app.unmount());
+});
+test('citation popover uses native button trigger with sibling dialog, closes on Escape with focus return and outside pointerdown',async()=>{
+ const {root,app}=await mount({code:'DIL.render(__dil.jsx(Cite,{__resolutionId:"cite"}));',appData:{opGenui:{componentResults:{cite:{state:{items:[{url:'https://example.com/docs',source_label:'Docs',title:'Reference Docs'}]}}}}}});
+ const wrapper=root.querySelector('[data-offline-citation]');
+ const trigger=wrapper.querySelector('button[type="button"]');
+ assert.ok(trigger,'expected native button trigger');
+ assert.equal(trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null);
+ await click(trigger);
+ const dialog=wrapper.querySelector('[role="dialog"]');
+ assert.ok(dialog,'expected sibling dialog');
+ assert.equal(trigger.getAttribute('aria-expanded'),'true');
+ assert.equal(trigger.contains(dialog),false,'dialog must be a sibling rather than descendant of button');
+ const link=dialog.querySelector('a[href="https://example.com/docs"]');
+ assert.ok(link);
+ assert.equal(trigger.contains(link),false);
+ link.focus();
+ await act(async()=>{root.ownerDocument.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));});
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null);
+ assert.equal(trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(root.ownerDocument.activeElement,trigger);
+ await click(trigger);
+ assert.ok(wrapper.querySelector('[role="dialog"]'));
+ await act(async()=>{wrapper.querySelector('[role="dialog"]').dispatchEvent(new root.ownerDocument.defaultView.Event('pointerdown',{bubbles:true}));});
+ assert.ok(wrapper.querySelector('[role="dialog"]'),'pointerdown inside popover should not close it');
+ await act(async()=>{root.ownerDocument.body.dispatchEvent(new root.ownerDocument.defaultView.Event('pointerdown',{bubbles:true}));});
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null,'outside pointerdown should close popover');
+ await act(async()=>app.unmount());
+});
+test('native LearningQuiz toggles option on Enter and Space when event target is a descendant node',async()=>{
+ const nativeQuizHtml='<div data-d-has-border=""><div class="MarkdownContent"><p>Placeholder</p></div><div><div><div role="group"><span data-d-component="text">A</span><div class="MarkdownContent"><p>Option</p></div></div></div></div><button type="button" aria-label="复制测验"></button><button type="button">检查答案</button></div>';
+ const record={
+  messageId:'quiz-msg',
+  code:'DIL.render(__dil.jsx(LearningQuiz,{__resolutionId:"q1"}));',
+  appData:{opGenui:{componentResults:{q1:{state:{questions:[{question:'Pick one',type:'multi_select',options:[{value:'A',label:'First'},{value:'B',label:'Second'}],correct_values:['A']}]}}}}}
+ };
+ const root=setup();
+ let app;
+ await act(async()=>{app=mountArchivedComponent(root,record,{quizTemplates:{'quiz-msg':nativeQuizHtml}});});
+ const firstOption=root.querySelector('[data-quiz-value="A"]');
+ const firstChildP=firstOption.querySelector('p');
+ assert.ok(firstChildP);
+ assert.equal(firstOption.getAttribute('aria-pressed'),'false');
+ await act(async()=>{firstChildP.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));});
+ assert.equal(root.querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'true');
+ const secondChildP=root.querySelector('[data-quiz-value="B"] p');
+ await act(async()=>{secondChildP.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:' ',bubbles:true}));});
+ assert.equal(root.querySelector('[data-quiz-value="B"]').getAttribute('aria-pressed'),'true');
+ await act(async()=>app.unmount());
 });
 test('saved keyed view state initializes actual interactive controls',async()=>{
  const {root,app}=await mount({constants:{},viewState:{demo:5},code:'DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState(1,{key:"demo"});return __dil.jsx("button",{onClick:()=>s(v+1)},v)}));'});

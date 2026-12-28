@@ -29,3 +29,26 @@ test('没有源码时明确保留静态快照',async()=>{
   const {html,report}=await buildArchive(snapshot,{runtimeSource:'',fetchAsset:async()=>{}});
   assert.equal(report.interactive,0);assert.equal(report.static,2);assert.ok(report.warnings.length);assert.ok(html.includes('原版内容'));
 });
+test('静态消息中的data图片包装为语义按钮并跳过嵌套交互控件，保留alt或回退aria-label',async()=>{
+  const px='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const snapshot=base();
+  snapshot.assets=[{url:'/img/chart.png'}];
+  snapshot.messages=[
+    {id:'m1',role:'user',html:`<p><img src="${px}" alt="系统架构图"><img src="${px}" alt=""><img src="/img/chart.png"><a href="https://example.com"><img src="${px}" alt="链接图片"></a><button type="button"><img src="${px}" alt="按钮图片"></button><img src="https://example.com/missing.png" alt="缺失"></p>`}
+  ];
+  const {html}=await buildArchive(snapshot,{runtimeSource:'',fetchAsset:async url=>{if(url.endsWith('/img/chart.png'))return {dataUrl:px};throw new Error('404');}});
+  const output=new JSDOM(html).window.document;
+  const triggers=[...output.querySelectorAll('.archive-message button.archive-image-trigger')];
+  assert.equal(triggers.length,3);
+  assert.equal(triggers[0].getAttribute('type'),'button');
+  assert.equal(triggers[0].hasAttribute('aria-label'),false);
+  assert.equal(triggers[0].querySelector('img').getAttribute('alt'),'系统架构图');
+  assert.equal(triggers[1].getAttribute('aria-label'),'查看大图');
+  assert.equal(triggers[2].getAttribute('aria-label'),'查看大图');
+  assert.equal(output.querySelector('a button.archive-image-trigger'),null);
+  assert.equal(output.querySelector('button button.archive-image-trigger'),null);
+  const styleText=output.querySelector('style').textContent;
+  assert.ok(styleText.includes('.archive-image-trigger{'));
+  assert.ok(styleText.includes('.archive-image-trigger:focus-visible{'));
+});
+

@@ -1,4 +1,4 @@
-import React, {useState,useContext,createContext} from 'react';
+import React, {useState,useEffect,useRef,useContext,createContext} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {createComponents,captureStyleTemplates,copyTextLocally} from './components.js';
@@ -40,10 +40,23 @@ export function createRuntime(record={},templates={},options={}) {
   }};
   const Cite=props=>{
     const [open,setOpen]=useState(false);
+    const wrapperRef=useRef(null);
+    const triggerRef=useRef(null);
     const state=record.appData?.opGenui?.componentResults?.[props.__resolutionId]?.state;
     const items=state?.items||[];
+    useEffect(()=>{
+      if(!open)return;
+      const doc=wrapperRef.current?.ownerDocument||document;
+      const onKeyDown=e=>{if(e.key==='Escape'){e.preventDefault();setOpen(false);triggerRef.current?.focus();}};
+      const onPointerDown=e=>{if(wrapperRef.current&&!wrapperRef.current.contains(e.target))setOpen(false);};
+      doc.addEventListener('keydown',onKeyDown);
+      doc.addEventListener('pointerdown',onPointerDown);
+      return()=>{doc.removeEventListener('keydown',onKeyDown);doc.removeEventListener('pointerdown',onPointerDown);};
+    },[open]);
     if(!items.length)return h('span',{'data-offline-citation':'',title:'引用保留在原始记录中'},props.children);
-    return h('span',{'data-offline-citation':'','data-d-component':'popover-trigger',className:templates.classes?.['popover-trigger']?.className||'',role:'button',tabIndex:0,'aria-expanded':open,onClick:()=>setOpen(o=>!o),onKeyDown:e=>{if(e.key==='Enter'||e.key===' '){setOpen(o=>!o);e.preventDefault();}},style:{position:'relative',display:'inline-block'}},h(registry.badge,{color:'secondary',weight:'normal',inline:true},items[0].source_label||'来源'),open&&h('span',{role:'dialog',style:{display:'block',position:'absolute',zIndex:20,top:'100%',left:0,minWidth:280,padding:12,border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',background:'var(--color-surface)',boxShadow:'0 4px 20px #0002'}},items.map((item,i)=>h('a',{key:i,href:/^https?:\/\//i.test(item.url||'')?item.url:undefined,target:'_blank',rel:'noopener noreferrer',onClick:e=>{e.stopPropagation();e.preventDefault();if(/^https?:\/\//i.test(item.url||''))onAction({type:'open-link',url:item.url});},style:{display:'block',marginBottom:8}},item.title||item.source_label))));
+    return h('span',{'data-offline-citation':'',ref:wrapperRef,style:{position:'relative',display:'inline-block'}},
+      h('button',{ref:triggerRef,type:'button','data-d-component':'popover-trigger',className:templates.classes?.['popover-trigger']?.className||'','aria-expanded':open,'aria-haspopup':'dialog',onClick:()=>setOpen(o=>!o),style:{padding:0,border:0,background:'transparent',font:'inherit',color:'inherit',cursor:'pointer'}},h(registry.badge,{color:'secondary',weight:'normal',inline:true},items[0].source_label||'来源')),
+      open&&h('span',{role:'dialog','aria-label':items[0].source_label||'引用来源',style:{display:'block',position:'absolute',zIndex:20,top:'100%',left:0,minWidth:280,padding:12,border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',background:'var(--color-surface)',boxShadow:'0 4px 20px #0002'}},items.map((item,i)=>h('a',{key:i,href:/^https?:\/\//i.test(item.url||'')?item.url:undefined,target:'_blank',rel:'noopener noreferrer',onClick:e=>{e.stopPropagation();e.preventDefault();if(/^https?:\/\//i.test(item.url||''))onAction({type:'open-link',url:item.url});},style:{display:'block',marginBottom:8}},item.title||item.source_label))));
   };
   const LearningQuiz=props=> {
     const ctx=useContext(RuntimeContext);
@@ -95,7 +108,7 @@ export function createRuntime(record={},templates={},options={}) {
       card.setAttribute('aria-label',props.title||server?.title||'练习');
       const copiedText=server?.copy_quiz_text||questions.map(x=>x.question||x.prompt).join('\n\n');
       const nativeClick=e=>{const option=e.target.closest?.('[data-quiz-value]');if(option){if(!reviewedNow)select(option.getAttribute('data-quiz-value'));return;}const button=e.target.closest?.('[data-offline-quiz-action]'),action=button?.getAttribute('data-offline-quiz-action');if(action==='previous')setIndex(i=>Math.max(i-1,0));if(action==='next')setIndex(i=>Math.min(i+1,questions.length-1));if(action==='hint')setHintOpen(v=>!v);if(action==='restart'){setIndex(0);setAnswers({});setReviewed({});setHintOpen(false);setComplete(false);}if(action==='advance')reviewedNow?(index===questions.length-1?setComplete(true):setIndex(i=>i+1)):setReviewed(a=>({...a,[index]:true}));if(action==='copy'||action==='share'){void copyTextLocally(copiedText,e.currentTarget.ownerDocument).then(copied=>button.setAttribute('title',copied?'已复制测验':'复制失败，可查看导出文件中的完整题目数据'));}};
-      return h('div',{'data-offline-learning-quiz':''},h('div',{onClick:nativeClick,onKeyDown:e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-quiz-value]')){nativeClick(e);e.preventDefault();}},dangerouslySetInnerHTML:{__html:card.outerHTML}}),h(R,{gap:2,justify:'end'},!complete&&h(registry.button,{variant:'outline',color:'secondary',size:'sm',onClick:()=>{setIndex(0);setAnswers({});setReviewed({});setHintOpen(false);setComplete(false);}},'重新练习'),props.nextQuizQuery&&h(registry.button,{variant:'outline',color:'secondary',size:'sm',onClick:()=>ctx?.onAction({type:'followup',prompt:props.nextQuizQuery})},'继续练习')));
+      return h('div',{'data-offline-learning-quiz':''},h('div',{onClick:nativeClick,onKeyDown:e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest?.('[data-quiz-value]')){nativeClick(e);e.preventDefault();}},dangerouslySetInnerHTML:{__html:card.outerHTML}}),h(R,{gap:2,justify:'end'},!complete&&h(registry.button,{variant:'outline',color:'secondary',size:'sm',onClick:()=>{setIndex(0);setAnswers({});setReviewed({});setHintOpen(false);setComplete(false);}},'重新练习'),props.nextQuizQuery&&h(registry.button,{variant:'outline',color:'secondary',size:'sm',onClick:()=>ctx?.onAction({type:'followup',prompt:props.nextQuizQuery})},'继续练习')));
     }
     return h(B,{border:true,radius:'xl',padding:3,gap:3,'data-offline-learning-quiz':''},
       h(R,{justify:'between',align:'center'},h(registry.title,{size:'md'},props.title||'练习'),h(registry.badge,{color:'secondary'},`${index+1} / ${questions.length}`)),
