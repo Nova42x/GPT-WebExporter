@@ -1,3 +1,5 @@
+import {resolveLocale,t} from './i18n.js';
+
 // The active conversation DOM is the export boundary. Offscreen loaded messages
 // are included, but hidden panels and previously visited chats are excluded.
 export function isDisplayed(element) {
@@ -18,10 +20,11 @@ export function displayedMessageRoots(document) {
   if(articles.length)return articles;
   return [...scope.querySelectorAll('[data-message-author-role]')].filter(isDisplayed);
 }
-export function restrictToCurrentMessages(messages,source,currentId,warnings) {
+export function restrictToCurrentMessages(messages,source,currentId,warnings,locale) {
   if(!currentId||source.conversationId!==currentId||!source.messages?.length)return messages;
+  const activeLocale=resolveLocale({locale});
   const allowed=new Set(source.messages.flatMap(m=>[m.id||m.messageId,...(m.sourceMessageIds||[])]));
   const selected=messages.filter(m=>allowed.has(m.id));
-  if(selected.length!==messages.length)warnings.push(`未能匹配当前会话的 ${messages.length-selected.length} 条页面残留消息，未导出。`);
+  if(selected.length!==messages.length)warnings.push(t(activeLocale,'captureScope.warningUnmatchedMessages',{count:messages.length-selected.length}));
   return selected;
 }

@@ -1,6 +1,7 @@
 chrome.action.onClicked.addListener(async tab=>{
   if(!/^https:\/\/chatgpt\.com\/(?:c\/|g\/[^/]+\/c\/|g\/g-p-[^/]+\/c\/)/.test(tab.url||'')){
-    await chrome.action.setBadgeText({tabId:tab.id,text:'聊天'});
+    const badgeText=chrome.i18n?.getMessage?.('badgeOpenChat')||'CHAT';
+    await chrome.action.setBadgeText({tabId:tab.id,text:badgeText});
     await chrome.action.setBadgeBackgroundColor({tabId:tab.id,color:'#b45309'});
     return;
   }

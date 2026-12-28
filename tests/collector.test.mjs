@@ -27,7 +27,7 @@ test('export does not scroll to expand historical context by default',async()=>{
 });
 test('unmatched assistant code is never attached by array order',async()=>{
  const dom=page(`<main>${turn('a','assistant','current answer')}</main>`,[msg('different','assistant','other code',{model_dil_v2:{code:'DIL.render(__dil.jsx("text",null,"SECRET"));'}})]);
- await assert.rejects(collectSnapshot(dom.window.document),/没有找到当前对话消息/);dom.window.close();
+ await assert.rejects(collectSnapshot(dom.window.document),/No messages were found in the current conversation|没有找到当前对话消息/);dom.window.close();
 });
 test('actual visualization page exports exactly its two displayed messages with exact source IDs',{skip:!fs.existsSync(new URL('../fixtures/visualization-live.html',import.meta.url))},async()=>{
  const dom=new JSDOM(fs.readFileSync(new URL('../fixtures/visualization-live.html',import.meta.url),'utf8'),{virtualConsole:new VirtualConsole()});const source=extractConversationData(dom.window.document);dom.reconfigure({url:`https://chatgpt.com/c/${source.conversationId}`});

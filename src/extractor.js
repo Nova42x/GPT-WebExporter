@@ -4,6 +4,8 @@
  * (_123) AND values are table references. No page JavaScript is executed.
  */
 
+import {resolveLocale,t} from './i18n.js';
+
 function put(object, key, value) {
   Object.defineProperty(object, String(key), { value, enumerable: true, writable: true, configurable: true });
 }
@@ -44,13 +46,13 @@ function readString(source, start) {
   return null;
 }
 
-function streamChunks(script, warnings) {
+function streamChunks(script, warnings, locale) {
   const chunks = [];
   const pattern = /\bstreamController\s*\.\s*enqueue\s*\(\s*/g;
   for (const match of script.matchAll(pattern)) {
     const literal = readString(script, match.index + match[0].length);
     if (!literal || !/^\s*\)/.test(script.slice(literal.end))) {
-      warnings.push('A hydration enqueue argument was not a literal string; it was not executed.');
+      warnings.push(t(locale, 'extractor.warningNonLiteralEnqueue'));
       continue;
     }
     chunks.push(literal.value);
@@ -62,7 +64,8 @@ function streamChunks(script, warnings) {
  * Tagged values are converted to plain JSON data; unsupported tags preserve
  * their type/data and emit warnings instead of executing plugin constructors.
  */
-export function decodeRouterStream(chunks, warnings = []) {
+export function decodeRouterStream(chunks, warnings = [], locale) {
+  const activeLocale = resolveLocale({ locale });
   const values = [], roots = [], promises = new Map(), cache = new Map();
   const combined = chunks.join('');
   const lines = combined.split('\n').filter(line => line.trim());
@@ -80,11 +83,11 @@ export function decodeRouterStream(chunks, warnings = []) {
         root = values.length;
         for (const value of parsed) values.push(value);
       } else if (Number.isInteger(parsed)) root = parsed;
-      else throw new Error('expected a reference table or reference');
+      else throw new Error(t(activeLocale, 'extractor.errorExpectedReference'));
       if (promise) promises.set(Number(promise[2]), { root, rejected: promise[1] === 'E' });
       else roots.push(root);
     } catch (error) {
-      warnings.push(`Could not parse a hydration record: ${error.message}`);
+      warnings.push(t(activeLocale, 'extractor.warningParseRecord', { message: error.message }));
     }
   }
   function hydrate(index) {
@@ -95,7 +98,7 @@ export function decodeRouterStream(chunks, warnings = []) {
       return index === -4 ? 0 : null;
     }
     if (cache.has(index)) return cache.get(index);
-    if (index >= values.length) { warnings.push(`Unresolved hydration reference ${index}.`); return null; }
+    if (index >= values.length) { warnings.push(t(activeLocale, 'extractor.warningUnresolvedRef', { index })); return null; }
     const value = values[index];
     if (value === null || typeof value !== 'object') {
       cache.set(index, value); return value;
@@ -105,8 +108,8 @@ export function decodeRouterStream(chunks, warnings = []) {
         const [type, data, extra] = value;
         if (type === 'P') {
           const resolved = promises.get(data);
-          if (!resolved) { warnings.push(`Hydration promise ${data} has not resolved.`); cache.set(index, null); return null; }
-          if (resolved.rejected) { warnings.push(`Hydration promise ${data} was rejected.`); cache.set(index, null); return null; }
+          if (!resolved) { warnings.push(t(activeLocale, 'extractor.warningUnresolvedPromise', { id: data })); cache.set(index, null); return null; }
+          if (resolved.rejected) { warnings.push(t(activeLocale, 'extractor.warningRejectedPromise', { id: data })); cache.set(index, null); return null; }
           // A placeholder avoids recursion on a malformed promise cycle.
           cache.set(index, null);
           const result = hydrate(resolved.root); cache.set(index, result); return result;
@@ -131,7 +134,7 @@ export function decodeRouterStream(chunks, warnings = []) {
         if (type === 'SingleFetchClassInstance') return hydrate(data);
         if (type === 'SingleFetchFallback') return null;
         const result = { transportType: type, data: [] }; cache.set(index, result);
-        warnings.push(`Unsupported hydration type ${type} was preserved as data.`);
+        warnings.push(t(activeLocale, 'extractor.warningUnsupportedType', { type }));
         result.data = value.slice(1).map(hydrate); return result;
       }
       const result = []; cache.set(index, result);
@@ -140,7 +143,7 @@ export function decodeRouterStream(chunks, warnings = []) {
     }
     const result = {}; cache.set(index, result);
     for (const [key, ref] of Object.entries(value)) {
-      if (!/^_\d+$/.test(key)) { warnings.push('Hydration object used an unsupported key encoding.'); continue; }
+      if (!/^_\d+$/.test(key)) { warnings.push(t(activeLocale, 'extractor.warningUnsupportedKey')); continue; }
       put(result, hydrate(Number(key.slice(1))), hydrate(ref));
     }
     return result;
@@ -168,16 +171,16 @@ function jsonData(value, ancestors = new WeakSet()) {
   ancestors.delete(value); return result;
 }
 
-function mappingMessages(conversation, warnings) {
+function mappingMessages(conversation, warnings, locale) {
   const mapping = conversation.mapping;
   let node = mapping[conversation.current_node];
-  if (!node) { warnings.push('The current branch node was missing from the conversation mapping.'); return []; }
+  if (!node) { warnings.push(t(locale, 'extractor.warningMissingCurrentNode')); return []; }
   const branch = [], seen = new Set();
   while (node && !seen.has(node)) {
     seen.add(node); if (node.message) branch.push(node.message);
     if (!node.parent) break;
     const parent = mapping[node.parent];
-    if (!parent) { warnings.push('The conversation branch has an unloaded ancestor.'); break; }
+    if (!parent) { warnings.push(t(locale, 'extractor.warningUnloadedAncestor')); break; }
     node = parent;
   }
   return branch.reverse();
@@ -197,20 +200,21 @@ function contentText(message) {
  * components retain the ORIGINAL compiled code and complete component inputs.
  */
 export function extractConversationData(document, options = {}) {
+  const locale = resolveLocale({ locale: options.locale, htmlLang: document?.documentElement?.lang });
   const warnings = [], chunks = [], roots = [];
   const rootsOnly = Object.hasOwn(options, 'rootsOnly');
   if (rootsOnly) {
     if (Array.isArray(options.rootsOnly)) roots.push(...options.rootsOnly);
-    else warnings.push('rootsOnly must be an array of captured plain JSON roots.');
+    else warnings.push(t(locale, 'extractor.warningInvalidRootsOnly'));
   } else {
     for (const script of document.querySelectorAll('script')) {
       const text = script.textContent || '';
-      chunks.push(...streamChunks(text, warnings));
+      chunks.push(...streamChunks(text, warnings, locale));
       if (script.type === 'application/json' || script.id === '__NEXT_DATA__') {
         try { roots.push(JSON.parse(text)); } catch { /* unrelated/non-JSON script */ }
       }
     }
-    if (chunks.length) roots.push(...decodeRouterStream(chunks, warnings));
+    if (chunks.length) roots.push(...decodeRouterStream(chunks, warnings, locale));
   }
   const candidates = [];
   for (const root of roots) visit(root, value => {
@@ -220,15 +224,15 @@ export function extractConversationData(document, options = {}) {
   const pageId = options.conversationId || document.location?.pathname?.match(/\/(?:c|share)\/([^/?]+)/)?.[1];
   const idOf = value => value.conversation_id || value.conversationId || value.id || null;
   const accepted = options.conversationId ? candidates.filter(value => !idOf(value) && rootsOnly || idOf(value) === options.conversationId) : candidates;
-  if (options.conversationId && candidates.some(value => idOf(value) && idOf(value) !== options.conversationId)) warnings.push('Captured conversation data with a different conversation ID was ignored.');
+  if (options.conversationId && candidates.some(value => idOf(value) && idOf(value) !== options.conversationId)) warnings.push(t(locale, 'extractor.warningDifferentConversationId'));
   accepted.sort((a, b) => {
     const matching = value => pageId && idOf(value) === pageId ? 1 : 0;
     return matching(b) - matching(a) || (b.messages?.length || Object.keys(b.mapping || {}).length) - (a.messages?.length || Object.keys(a.mapping || {}).length);
   });
   const conversation = accepted[0];
-  if (!conversation) return { components: [], messages: [], warnings: [...new Set([...warnings, 'No conversation hydration data was found; rendered DOM remains available.'])], rawMessageCount: 0, conversationId: options.conversationId || null, pageInfo: {} };
-  const rawMessages = conversation.mapping ? mappingMessages(conversation, warnings) : conversation.messages;
-  if (conversation.page_info?.has_previous_page || conversation.page_info?.has_next_page) warnings.push('Conversation hydration is paginated; additional messages must be loaded before export.');
+  if (!conversation) return { components: [], messages: [], warnings: [...new Set([...warnings, t(locale, 'extractor.warningNoHydrationData')])], rawMessageCount: 0, conversationId: options.conversationId || null, pageInfo: {} };
+  const rawMessages = conversation.mapping ? mappingMessages(conversation, warnings, locale) : conversation.messages;
+  if (conversation.page_info?.has_previous_page || conversation.page_info?.has_next_page) warnings.push(t(locale, 'extractor.warningPaginated'));
   const mergedSources = new Set(rawMessages.filter(message => message.metadata?.is_merged_message).flatMap(message => message.metadata.source_message_ids || []));
   // The transport includes brief progress/commentary DIL even when the main UI
   // displays only the completed final answer. Keep commentary if it is actually
@@ -282,7 +286,7 @@ export function extractConversationData(document, options = {}) {
   }
   return {
     components, messages, warnings: [...new Set(warnings)],
-    title: conversation.title || document.title || 'ChatGPT conversation',
+    title: conversation.title || document.title || t(locale, 'extractor.defaultTitle'),
     conversationId: idOf(conversation) || pageId || null,
     currentNode: conversation.current_node || null,
     rawMessageCount: rawMessages.length,
@@ -334,12 +338,13 @@ function mergeCurrentState(previous, incoming) {
  * are retained separately so a partial page cannot conceal completeness flags.
  */
 export function mergeConversationSources(sources, options = {}) {
+  const locale = resolveLocale({ locale: options.locale });
   const input = (sources || []).filter(source => source && typeof source === 'object');
   const conversationId = options.conversationId || input.find(source => source.conversationId)?.conversationId || null;
   const accepted = input.filter(source => source.conversationId === conversationId && conversationId !== null);
   const initial = accepted[0] || {};
   const warnings = accepted.flatMap(source => source.warnings || []);
-  if (input.length !== accepted.length) warnings.push('Conversation sources with a different or missing conversation ID were ignored.');
+  if (input.length !== accepted.length) warnings.push(t(locale, 'extractor.warningIgnoredSources'));
   const renderedIds = options.renderedIds == null ? null : new Set(options.renderedIds);
   const allowed = id => !!id && (!renderedIds || renderedIds.has(id));
   const messagesById = new Map(), componentsById = new Map(), insertionOrder = new Map();
@@ -360,7 +365,7 @@ export function mergeConversationSources(sources, options = {}) {
         // A changed program can reuse constant indices for different values.
         // Keep its inputs as a unit, rather than quietly creating a hybrid.
         if (Object.keys(component.constants || {}).length) merged = jsonData(component);
-        else { merged = jsonData(previous); warnings.push(`A newer incomplete program for message ${id} did not replace its complete captured component.`); }
+        else { merged = jsonData(previous); warnings.push(t(locale, 'extractor.warningIncompleteProgram', { id })); }
       } else {
         merged = mergeCapturedData(previous, component);
         for (const key of ['viewState', 'appData']) if (Object.hasOwn(component, key)) merged[key] = mergeCurrentState(previous?.[key], component[key]);

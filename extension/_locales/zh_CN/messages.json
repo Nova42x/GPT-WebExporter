@@ -1,0 +1,91 @@
+{
+  "extDescription": {
+    "message": "将当前 ChatGPT 对话保存为保留原版样式和 Intelligent UI 交互的单文件 HTML。",
+    "description": "Extension description shown in Chrome extensions page."
+  },
+  "actionTitle": {
+    "message": "导出当前 ChatGPT 对话",
+    "description": "Toolbar action tooltip."
+  },
+  "badgeOpenChat": {
+    "message": "聊天",
+    "description": "Short badge text (max 4 chars) shown when clicked outside a ChatGPT conversation."
+  },
+  "exportPageTitle": {
+    "message": "GPT-WebExporter · 导出当前对话",
+    "description": "Document title for the export progress page."
+  },
+  "exportHeadingWorking": {
+    "message": "正在保存当前对话",
+    "description": "Main heading while export is in progress."
+  },
+  "exportHeadingDone": {
+    "message": "离线 HTML 已生成",
+    "description": "Main heading when export succeeds."
+  },
+  "exportHeadingCancelled": {
+    "message": "导出已取消",
+    "description": "Main heading when export is cancelled."
+  },
+  "exportHeadingFailed": {
+    "message": "导出未完成",
+    "description": "Main heading when export fails."
+  },
+  "exportStatusPreparing": {
+    "message": "准备采集消息…",
+    "description": "Initial status message."
+  },
+  "exportStatusCancelled": {
+    "message": "已取消",
+    "description": "Status message shown after clicking cancel."
+  },
+  "exportStatusDownloadStarted": {
+    "message": "下载已开始，可在浏览器下载列表中打开。",
+    "description": "Status message shown once download begins."
+  },
+  "exportButtonDownloadAgain": {
+    "message": "再次下载 HTML",
+    "description": "Button label to re-trigger download."
+  },
+  "exportButtonCancel": {
+    "message": "取消导出",
+    "description": "Button label to cancel export."
+  },
+  "exportDetailsReport": {
+    "message": "查看导出报告",
+    "description": "Summary label for expandable JSON report."
+  },
+  "exportNoteLocal": {
+    "message": "文件在本机生成。导出当前选中分支；生成新回复和其他服务器操作仍需返回原对话。",
+    "description": "Footer note explaining local generation."
+  },
+  "exportSummary": {
+    "message": "$MESSAGES$ 条消息 · $INTERACTIVE$ 个交互回答 · $SIZE$ MB",
+    "description": "Summary line after export finishes.",
+    "placeholders": {
+      "messages": { "content": "$1" },
+      "interactive": { "content": "$2" },
+      "size": { "content": "$3" }
+    }
+  },
+  "exportDefaultFilename": {
+    "message": "ChatGPT对话",
+    "description": "Fallback filename when conversation has no title."
+  },
+  "errorExportCancelled": {
+    "message": "导出已取消",
+    "description": "Error thrown when user cancels export."
+  },
+  "errorMissingTab": {
+    "message": "缺少对话标签页",
+    "description": "Error when tab query parameter is missing or invalid."
+  },
+  "errorNoPageResponse": {
+    "message": "页面没有响应",
+    "description": "Error when collector script returns no response."
+  },
+  "errorAssetTooLarge": {
+    "message": "单项资源超过 50 MB",
+    "description": "Error when a fetched resource exceeds 50 MB."
+  }
+}
