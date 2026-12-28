@@ -205,6 +205,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
   const report = {version:1,exportedAt:new Date().toISOString(),messages:snapshot.messages.length,interactive:0,static:0,assets:{saved:0,failed:0},warnings:[...(snapshot.warnings||[])]};
   const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress);
   const components=[];
+  const spriteCache=new Map();
   const rewriteHtml = html => {
     const document = snapshot.document;
     if (!document) throw new Error('打包器需要 DOM document 以清理静态快照');
@@ -217,7 +218,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
       }
       e.removeAttribute('srcset');e.removeAttribute('loading');
     });
-    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url);
+    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url,spriteCache);
     report.warnings.push(...flattened.warnings);
     return flattened.html;
   };
