@@ -36,7 +36,8 @@ try{
   const response=await chrome.tabs.sendMessage(tabId,{type:'archive-collect-v2',job});
   if(!response?.ok)throw new Error(response?.error||'页面没有响应');
   check();
-  const runtimeSource=await (await fetch(chrome.runtime.getURL('runtime.js'))).text();
+  const hasInteractive=response.snapshot.messages?.some(message=>message.component?.code);
+  const runtimeSource=hasInteractive?await (await fetch(chrome.runtime.getURL('runtime.js'))).text():'';
   const snapshot={...response.snapshot,document};
   const {html,report}=await buildArchive(snapshot,{runtimeSource,fetchAsset,onProgress:progress});
   check();blobUrl=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
