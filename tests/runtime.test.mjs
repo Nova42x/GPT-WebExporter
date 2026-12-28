@@ -118,3 +118,62 @@ test('real MySQL radio and grid layout attributes match the original page across
   await act(async()=>app.unmount());
  }
 });
+
+test('segmented-control uses roving tabindex, skips disabled options, moves focus on arrow keys, and injects target-size/focus styles',async()=>{
+ const code='DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState("a",{key:"seg"});return __dil.jsx("segmented-control",{value:v,onChange:s,options:[{value:"a",label:"One"},{value:"b",label:"Two",disabled:true},{value:"c",label:"Three"}]});}));';
+ const {root,app}=await mount({code});
+ const buttons=[...root.querySelectorAll('[data-d-component="segmented-control"] [role="radio"]')];
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[0,-1,-1]);
+ const style=root.querySelector('[data-d-component="segmented-control"] style[data-offline-radio-style]');
+ assert.ok(style&&style.textContent.includes('min-width:24px')&&style.textContent.includes('min-height:32px')&&style.textContent.includes(':focus-visible'));
+ buttons[0].focus();
+ let event;
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true});buttons[0].dispatchEvent(event);});
+ assert.equal(event.defaultPrevented,true);
+ assert.equal(app.getState().seg,'c');
+ assert.equal(buttons[2].getAttribute('aria-checked'),'true');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,-1,0]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});buttons[2].dispatchEvent(event);});
+ assert.equal(app.getState().seg,'a');
+ assert.equal(root.ownerDocument.activeElement,buttons[0]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[0,-1,-1]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true});buttons[0].dispatchEvent(event);});
+ assert.equal(app.getState().seg,'c');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ await act(async()=>app.unmount());
+});
+
+test('radio-group omits container tabIndex and outline:none, falls back to first enabled option when unselected, and navigates with arrows',async()=>{
+ const code='DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState("",{key:"choice"});return __dil.jsx("radio-group",{value:v,onChange:s},__dil.jsx("radio",{value:"a",disabled:true},"A"),__dil.jsx("radio",{value:"b"},"B"),__dil.jsx("radio",{value:"c"},"C"));}));';
+ const {root,app}=await mount({code});
+ const group=root.querySelector('[data-d-component="radio-group"]');
+ assert.equal(group.hasAttribute('tabindex'),false);
+ assert.equal(group.style.outline,'');
+ const style=group.querySelector('style[data-offline-radio-style]');
+ assert.ok(style&&style.textContent.includes('min-width:24px')&&style.textContent.includes('min-height:24px')&&style.textContent.includes(':focus-visible'));
+ const buttons=[...group.querySelectorAll('[role="radio"]')];
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,0,-1]);
+ buttons[1].focus();
+ let event;
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});buttons[1].dispatchEvent(event);});
+ assert.equal(event.defaultPrevented,true);
+ assert.equal(app.getState().choice,'c');
+ assert.equal(buttons[2].getAttribute('aria-checked'),'true');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,-1,0]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true});buttons[2].dispatchEvent(event);});
+ assert.equal(app.getState().choice,'b');
+ assert.equal(root.ownerDocument.activeElement,buttons[1]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,0,-1]);
+ await act(async()=>app.unmount());
+});
+
+test('unselected segmented-control assigns tabIndex 0 to first enabled option and handles all-disabled groups',async()=>{
+ const code='DIL.render(__dil.jsx("box",null,__dil.jsx("segmented-control",{value:"",options:[{value:"x",label:"X",disabled:true},{value:"y",label:"Y"},{value:"z",label:"Z"}]}),__dil.jsx("segmented-control",{value:"x",disabled:true,options:["x","y"]})));';
+ const {root,app}=await mount({code});
+ const groups=root.querySelectorAll('[data-d-component="segmented-control"]');
+ assert.deepEqual([...groups[0].querySelectorAll('[role="radio"]')].map(b=>b.tabIndex),[-1,0,-1]);
+ assert.deepEqual([...groups[1].querySelectorAll('[role="radio"]')].map(b=>b.tabIndex),[-1,-1]);
+ await act(async()=>app.unmount());
+});
