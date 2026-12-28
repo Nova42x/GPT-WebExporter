@@ -54,15 +54,15 @@ npm run build
 
 Load the built `dist` directory on the browser extensions page. Rebuild after source changes and click **Reload**. Run `node scripts/serve.mjs` for a local preview at `http://127.0.0.1:47831`.
 
-| Module | Purpose |
-| --- | --- |
-| `src/collector.js` | Capture current messages, styles, and resources |
-| `src/extractor.js` | Decode page transport data and merge by message ID |
-| `src/transport-bridge.js` | Temporarily capture current conversation responses |
-| `src/components.js`, `src/runtime.js` | Run interactive components |
-| `src/chart-components.js` | Render offline charts |
-| `src/archive.js` | Embed resources and build the single HTML file |
-| `src/export-job.js` | Coordinate capture, build, and download |
+| Module                                | Purpose                                            |
+| ------------------------------------- | -------------------------------------------------- |
+| `src/collector.js`                    | Capture current messages, styles, and resources    |
+| `src/extractor.js`                    | Decode page transport data and merge by message ID |
+| `src/transport-bridge.js`             | Temporarily capture current conversation responses |
+| `src/components.js`, `src/runtime.js` | Run interactive components                         |
+| `src/chart-components.js`             | Render offline charts                              |
+| `src/archive.js`                      | Embed resources and build the single HTML file     |
+| `src/export-job.js`                   | Coordinate capture, build, and download            |
 
 Automated cases cover decoding, conversation scope, state merging, resource embedding, SVG, component execution, and capture bridge cleanup. Synthetic cases run independently; local conversation samples provide additional validation.
 

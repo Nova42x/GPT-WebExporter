@@ -27,6 +27,7 @@ npm test              # Run the Node.js unit test suite
 - **Generated output (`dist/`)**: Do not manually edit or lint files in `dist/`. `scripts/build.mjs` generates minified bundles and copies extension assets into `dist/`.
 - **Chrome extension globals**: `biome.json` configures the `chrome` global only for `extension/background.js`, `src/collector.js`, and `src/export-job.js` while keeping strict `noUndeclaredVariables` enabled everywhere else.
 - **Git blame**: To ignore the one-time baseline Biome reformatting commit in `git blame`, configure:
+
   ```bash
   git config blame.ignoreRevsFile .git-blame-ignore-revs
   ```

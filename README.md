@@ -54,15 +54,15 @@ npm run build
 
 在浏览器扩展管理页加载构建后的 `dist` 目录。修改源码后重新构建，并点击“重新加载”。本地预览命令为 `node scripts/serve.mjs`，地址为 `http://127.0.0.1:47831`。
 
-| 模块 | 功能 |
-| --- | --- |
-| `src/collector.js` | 采集当前消息、样式与资源 |
-| `src/extractor.js` | 解码页面传输数据，按消息 ID 合并 |
-| `src/transport-bridge.js` | 临时采集当前对话响应 |
-| `src/components.js`、`src/runtime.js` | 运行交互组件 |
-| `src/chart-components.js` | 渲染离线图表 |
-| `src/archive.js` | 内嵌资源并构建单文件 HTML |
-| `src/export-job.js` | 执行采集、构建和下载流程 |
+| 模块                                  | 功能                             |
+| ------------------------------------- | -------------------------------- |
+| `src/collector.js`                    | 采集当前消息、样式与资源         |
+| `src/extractor.js`                    | 解码页面传输数据，按消息 ID 合并 |
+| `src/transport-bridge.js`             | 临时采集当前对话响应             |
+| `src/components.js`、`src/runtime.js` | 运行交互组件                     |
+| `src/chart-components.js`             | 渲染离线图表                     |
+| `src/archive.js`                      | 内嵌资源并构建单文件 HTML        |
+| `src/export-job.js`                   | 执行采集、构建和下载流程         |
 
 自动化用例覆盖数据解码、会话范围、状态合并、资源内嵌、SVG、组件运行与采集桥清理。项目提供可独立运行的合成用例；本机真实对话样本用于额外验证。
 
