@@ -101,6 +101,15 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
   const cls=t=>templates.classes?.[t]?.className ?? defaults[t]?.[1] ?? '';
   const part=n=>templates.parts?.[n]||partDefaults[n]||'';
   const counts = new Map();
+  const htmlCache = new Map();
+  const cachedCleanHTML=(html,resources)=>{
+    if(resources!==templates.resourceMap)return cleanHTML(html,resources);
+    const key=String(html);
+    if(htmlCache.has(key))return htmlCache.get(key);
+    const cleaned=cleanHTML(html,resources);
+    htmlCache.set(key,cleaned);
+    return cleaned;
+  };
   const registry={};
   function propsFor(type,p={}) {
     const a={'data-d-component':type,className:cls(type)},style={};
@@ -125,7 +134,7 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
     if(p.onClick)a.onClick=p.onClick;
     return a;
   }
-  function CodeBlock({content,html,invocationId,language}) {
+  const CodeBlock=React.memo(function CodeBlock({content,html,invocationId,language}) {
     const ref=React.useRef(null),[wrapped,setWrapped]=React.useState(false);
     React.useEffect(()=>{
       const node=ref.current;
@@ -141,8 +150,8 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
       else {const pre=ref.current.querySelector('pre');if(pre){const range=doc.createRange();range.selectNodeContents(pre);const selection=doc.defaultView.getSelection();selection.removeAllRanges();selection.addRange(range);}button.setAttribute('title','已选中代码，请按 Ctrl+C 复制');}
     };
     const onClick=e=>{const button=e.target.closest?.('button');if(!button||!e.currentTarget.contains(button))return;const label=button.getAttribute('aria-label')||button.textContent||'';if(/复制|copy/i.test(label)){e.preventDefault();void copy(button);}else if(/自动换行|word wrap|line wrap/i.test(label)){e.preventDefault();setWrapped(v=>!v);}else if(/滚动到底部|scroll to bottom/i.test(label)){e.preventDefault();const scroll=ref.current.querySelector('.chatgpt-code-scrollport')||ref.current.querySelector('pre');if(scroll)scroll.scrollTop=scroll.scrollHeight;}};
-    return h('div',{ref,'data-offline-widget':invocationId,'data-offline-code-block':'',onClick,...(html?{dangerouslySetInnerHTML:{__html:cleanHTML(html,templates.resourceMap)}}:{children:h('pre',null,h('code',{'data-language':language},content))})});
-  }
+    return h('div',{ref,'data-offline-widget':invocationId,'data-offline-code-block':'',onClick,...(html?{dangerouslySetInnerHTML:{__html:cachedCleanHTML(html,templates.resourceMap)}}:{children:h('pre',null,h('code',{'data-language':language},content))})});
+  });
   function Generic({type,p={},children}) {
     const inline=useContext(TextContext),inSvg=useContext(SvgContext),list=useContext(ListContext);
     const a=propsFor(type,p);
@@ -260,16 +269,18 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
   for(const t of ['path','circle','rect','line','ellipse','polygon','polyline','g','defs','linearGradient','stop'])registry[t]=({children,...p})=>h(t,p,children);
   const iconPaths={
     check:'M20 6L9 17l-5-5',x:'M6 6l12 12M18 6L6 18','chevron-down':'m6 9 6 6 6-6','chevron-up':'m6 15 6-6 6 6','arrow-down':'M12 4v16m-6-6 6 6 6-6','arrow-right':'M4 12h16m-6-6 6 6-6 6','arrow-right-left':'M3 7h18m-5-5 5 5-5 5M21 17H3m5-5-5 5 5 5',clock:'M12 8v4l3 2','check-circle':'m8 12 3 3 5-6',circle:'','circle-dot':'M12 12h.01',database:'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0Zm0 6c0 4 16 4 16 0',lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5Z'};
-  registry.icon=({name,size=18,color:co='secondary',...p})=> {
+  registry.icon=React.memo(function Icon({name,size=18,color:co='secondary',...p}) {
     const html=templates.icons?.[name];
     const style={color:color(co),fontSize:size,...(p.inline?{display:'inline-block',verticalAlign:'text-bottom'}:{})};
-    if(html)return h('svg',{'data-d-component':'icon',...(p.inline?{'data-d-inline':''}:{}),viewBox:'0 0 24 24',width:'1em',height:'1em',fill:html.fill,stroke:html.stroke||undefined,strokeWidth:html.strokeWidth||undefined,style,dangerouslySetInnerHTML:{__html:cleanHTML(html.html,templates.resourceMap)}});
+    if(html)return h('svg',{'data-d-component':'icon',...(p.inline?{'data-d-inline':''}:{}),viewBox:'0 0 24 24',width:'1em',height:'1em',fill:html.fill,stroke:html.stroke||undefined,strokeWidth:html.strokeWidth||undefined,style,dangerouslySetInnerHTML:{__html:cachedCleanHTML(html.html,templates.resourceMap)}});
     const round=['clock','check-circle','circle-dot','circle'].includes(name);
     return h('svg',{'data-d-component':'icon',...(p.inline?{'data-d-inline':''}:{}),viewBox:'0 0 24 24',width:'1em',height:'1em',fill:'none',stroke:'currentColor',strokeWidth:2,strokeLinecap:'round',strokeLinejoin:'round',style},round&&h('circle',{cx:12,cy:12,r:9}),h('path',{d:iconPaths[name]||iconPaths['circle-dot']}));
-  };
-  registry.math=({value,block=true})=>h(block?'div':'span',{className:cls('math'),'data-d-component':'math',...(block?{'data-d-block':''}:{}),dir:'ltr',...(templates.math?.[value]?{dangerouslySetInnerHTML:{__html:cleanHTML(templates.math[value],templates.resourceMap)}}:{children:value})});
+  });
+  registry.math=React.memo(function MathBlock({value,block=true}) {
+    return h(block?'div':'span',{className:cls('math'),'data-d-component':'math',...(block?{'data-d-block':''}:{}),dir:'ltr',...(templates.math?.[value]?{dangerouslySetInnerHTML:{__html:cachedCleanHTML(templates.math[value],templates.resourceMap)}}:{children:value})});
+  });
   registry.image=registry.img=({src,alt='',...p})=>h('img',{...propsFor('image',p),alt,src:src?.startsWith('data:')?src:templates.resourceMap?.[src]});
-  registry.__chatgptClientDefinedWidget=({invocationId})=> {
+  registry.__chatgptClientDefinedWidget=React.memo(function ClientDefinedWidget({invocationId}) {
     const def=record.clientDefinedWidgets?.[invocationId];
     const reference=record.contentReferences?.[def?.refIndex];
     if(reference?.category==='code_block') {
@@ -279,11 +290,11 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
     }
     if(reference?.category==='math')return h(registry.math,{value:reference.data?.value||reference.data?.content||reference.matched_text});
     const html=templates.widgetHtml?.[invocationId];
-    if(html)return h('div',{'data-offline-widget':invocationId,dangerouslySetInnerHTML:{__html:cleanHTML(html,templates.resourceMap)}});
+    if(html)return h('div',{'data-offline-widget':invocationId,dangerouslySetInnerHTML:{__html:cachedCleanHTML(html,templates.resourceMap)}});
     const result=record.appData?.opGenui?.componentResults?.[invocationId];
     if(result?.type==='math'||def?.type==='math')return h(registry.math,{value:result?.value||def?.value});
     if(result?.type==='text'||def?.type==='text')return h(registry.text,null,result?.value||def?.value);
     return h('span',{'data-offline-widget':invocationId,'data-offline-pending':''},def?.label||'');
-  };
-  return {registry,counts,propsFor,cleanHTML,onAction};
+  });
+  return {registry,counts,propsFor,cleanHTML:cachedCleanHTML,onAction};
 }
