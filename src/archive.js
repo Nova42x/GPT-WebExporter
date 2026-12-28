@@ -5,8 +5,8 @@ const jsonForHtml = value => JSON.stringify(value).replace(/</g, '\\u003c').repl
 export function sanitizeHtml(document, html) {
   const template = document.createElement('template');
   template.innerHTML = html;
-  template.content.querySelectorAll('script,iframe,object,embed,base,link,meta').forEach(e => e.remove());
-  template.content.querySelectorAll('form').forEach(e=>e.replaceWith(...e.childNodes));
+  template.content.querySelectorAll('script,iframe,object,embed,base,link,meta').forEach(e => { e.remove(); });
+  template.content.querySelectorAll('form').forEach(e=>{ e.replaceWith(...e.childNodes); });
   template.content.querySelectorAll('*').forEach(e => {
     for (const a of [...e.attributes]) {
       if (/^on/i.test(a.name) || /^(?:srcdoc|nonce|integrity)$/i.test(a.name) || /^(?:javascript|vbscript):/i.test(a.value.trim())) e.removeAttribute(a.name);
@@ -107,7 +107,7 @@ function frameBootstrap() {
     initialized = true;
     const {record, runtime, css, templates, htmlAttrs, resourceMap} = event.data;
     try {
-      Object.entries(htmlAttrs || {}).forEach(([k,v]) => document.documentElement.setAttribute(k,v));
+      Object.entries(htmlAttrs || {}).forEach(([k,v]) => { document.documentElement.setAttribute(k,v); });
       const style = document.createElement('style');
       style.textContent = css + '\nhtml,body{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;background:transparent!important;overflow:hidden!important}#root{min-width:0;min-height:0!important;height:auto!important;max-height:none!important}';
       document.head.appendChild(style);
@@ -170,7 +170,7 @@ function archiveBootstrap() {
     const theme=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
     document.documentElement.setAttribute('data-theme',theme);document.documentElement.classList.toggle('dark',theme==='dark');
     // Original CSS variables can be tied to original theme classes; mirror them in frames.
-    frames.forEach(f=>f.contentWindow?.postMessage({type:'archive-theme',theme},'*'));
+    frames.forEach(f=>{ f.contentWindow?.postMessage({type:'archive-theme',theme},'*'); });
   });
   const bootstrap=data.frameBootstrap;
   const csp="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'";

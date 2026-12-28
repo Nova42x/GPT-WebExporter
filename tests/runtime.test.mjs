@@ -112,7 +112,7 @@ test('default grid items keep each label and widget in one cell; explicit transp
 test('real MySQL radio and grid layout attributes match the original page across all five answers',{skip:!available},async()=>{
  for(const record of records){const original=doc.querySelector(`[data-dil-message-id="${record.messageId}"]`),{root,app}=await mount(record);
   const originalGroups=[...original.querySelectorAll('[data-d-component="radio-group"]')],groups=[...root.querySelectorAll('[data-d-component="radio-group"]')];assert.equal(groups.length,originalGroups.length);
-  groups.forEach((g,i)=>assert.equal(g.getAttribute('data-direction'),originalGroups[i].getAttribute('data-direction')));
+  groups.forEach((g,i)=>{assert.equal(g.getAttribute('data-direction'),originalGroups[i].getAttribute('data-direction'));});
   const originalItems=[...original.querySelectorAll('[data-d-component="grid-item"]')],items=[...root.querySelectorAll('[data-d-component="grid-item"]')];assert.equal(items.length,originalItems.length);
   items.forEach((item,i)=>{assert.equal(item.getAttribute('data-d-variant'),originalItems[i].getAttribute('data-d-variant'),`${record.messageId} item ${i} children ${item.children.length}/${originalItems[i].children.length}: ${item.textContent.slice(0,80)}`);assert.equal(item.style.gap,originalItems[i].style.gap);});
   await act(async()=>app.unmount());

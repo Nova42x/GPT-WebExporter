@@ -19,27 +19,27 @@ function readString(source, start) {
     const char = source[i];
     if (char === quote) return { value, end: i + 1 };
     if (char !== '\\') { value += char; continue; }
-    const escape = source[++i];
-    if (escape === undefined) return null;
+    const escaped = source[++i];
+    if (escaped === undefined) return null;
     const simple = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' };
-    if (Object.hasOwn(simple, escape)) { value += simple[escape]; continue; }
-    if (escape === '\n') continue;
-    if (escape === '\r') { if (source[i + 1] === '\n') i++; continue; }
-    if (escape === 'x' || escape === 'u') {
+    if (Object.hasOwn(simple, escaped)) { value += simple[escaped]; continue; }
+    if (escaped === '\n') continue;
+    if (escaped === '\r') { if (source[i + 1] === '\n') i++; continue; }
+    if (escaped === 'x' || escaped === 'u') {
       let digits;
-      if (escape === 'u' && source[i + 1] === '{') {
+      if (escaped === 'u' && source[i + 1] === '{') {
         const close = source.indexOf('}', i + 2);
         if (close < 0) return null;
         digits = source.slice(i + 2, close); i = close;
       } else {
-        const size = escape === 'x' ? 2 : 4;
+        const size = escaped === 'x' ? 2 : 4;
         digits = source.slice(i + 1, i + 1 + size); i += size;
         if (digits.length !== size) return null;
       }
       if (!/^[\da-f]+$/i.test(digits) || parseInt(digits, 16) > 0x10ffff) return null;
       value += String.fromCodePoint(parseInt(digits, 16)); continue;
     }
-    value += escape;
+    value += escaped;
   }
   return null;
 }

@@ -139,8 +139,8 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   };
   for(const root of [contentScope]){
     root.querySelectorAll('img').forEach(e=>{add(e.getAttribute('src'),'图片');if(e.currentSrc)add(e.currentSrc,'图片');});
-    root.querySelectorAll('video,audio,source').forEach(e=>add(e.src,'媒体'));
-    root.querySelectorAll('image').forEach(e=>add(e.getAttribute('href')||e.getAttribute('xlink:href'),'图示'));
+    root.querySelectorAll('video,audio,source').forEach(e=>{add(e.src,'媒体');});
+    root.querySelectorAll('image').forEach(e=>{add(e.getAttribute('href')||e.getAttribute('xlink:href'),'图示');});
     root.querySelectorAll('use').forEach(e=>{const href=e.getAttribute('href')||e.getAttribute('xlink:href');if(href&&!href.startsWith('#'))add(href.split('#')[0],'SVG 图标');});
   }
   const htmlAttrs={};

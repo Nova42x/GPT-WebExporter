@@ -40,7 +40,7 @@ try{
   const snapshot={...response.snapshot,document};
   const {html,report}=await buildArchive(snapshot,{runtimeSource,fetchAsset,onProgress:progress});
   check();blobUrl=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
-  filename=(snapshot.title||'ChatGPT对话').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,110)+'.html';
+  filename=Array.from(snapshot.title||'ChatGPT对话',ch=>ch.charCodeAt(0)<0x20||'<>:"/\\|?*'.includes(ch)?'_':ch).join('').slice(0,110)+'.html';
   const downloadId=await download();
   await chrome.runtime.sendMessage({type:'archive-finished',job,sourceTabId:tabId,report,filename,downloadId}).catch(()=>{});
   document.getElementById('title').textContent='离线 HTML 已生成';
