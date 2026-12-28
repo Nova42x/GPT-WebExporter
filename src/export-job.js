@@ -1,13 +1,33 @@
 import {buildArchive} from './archive.js';
 import {installTransportBridge} from './transport-bridge.js';
 const status=document.getElementById('status');
+const finishNow=document.getElementById('finish-now');
+const cancelButton=document.getElementById('cancel');
 const tabId=Number(new URL(location.href).searchParams.get('tab'));
 const job=crypto.randomUUID();
-let blobUrl,filename,cancelled=false;
+let blobUrl,filename,cancelled=false,finishRequested=false;
 const check=()=>{if(cancelled)throw new Error('导出已取消');};
 const progress=text=>{check();status.textContent=text;};
-chrome.runtime.onMessage.addListener(message=>{if(message.type==='archive-progress'&&message.job===job)status.textContent=message.text;});
-document.getElementById('cancel').addEventListener('click',()=>{cancelled=true;chrome.tabs.sendMessage(tabId,{type:'archive-cancel'}).catch(()=>{});status.textContent='已取消';});
+chrome.runtime.onMessage.addListener(message=>{
+  if(message.type==='archive-progress'&&message.job===job&&!cancelled){
+    status.textContent=message.text;
+    if(finishNow)finishNow.hidden=message.phase!=='history'||finishRequested;
+  }
+});
+finishNow?.addEventListener('click',()=>{
+  if(finishRequested||cancelled)return;
+  finishRequested=true;
+  finishNow.disabled=true;
+  finishNow.hidden=true;
+  status.textContent='正在停止历史加载，准备保存已加载消息…';
+  chrome.tabs.sendMessage(tabId,{type:'archive-finish-now',job}).catch(()=>{});
+});
+cancelButton.addEventListener('click',()=>{
+  cancelled=true;
+  if(finishNow)finishNow.hidden=true;
+  chrome.tabs.sendMessage(tabId,{type:'archive-cancel',job}).catch(()=>{});
+  status.textContent='已取消';
+});
 const download=()=>chrome.downloads.download({url:blobUrl,filename,saveAs:false});
 document.getElementById('download').addEventListener('click',download);
 window.addEventListener('pagehide',()=>{if(blobUrl)URL.revokeObjectURL(blobUrl);});
@@ -33,7 +53,8 @@ try{
   const conversationId=new URL(sourceTab.url).pathname.match(/\/c\/([^/?]+)/)?.[1];
   if(conversationId)await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:installTransportBridge,args:[{job,conversationId}]});
   await chrome.scripting.executeScript({target:{tabId},files:['collector.js']});
-  const response=await chrome.tabs.sendMessage(tabId,{type:'archive-collect-v2',job});
+  const response=await chrome.tabs.sendMessage(tabId,{type:'archive-collect-v2',job,loadHistory:true});
+  if(finishNow)finishNow.hidden=true;
   if(!response?.ok)throw new Error(response?.error||'页面没有响应');
   check();
   const runtimeSource=await (await fetch(chrome.runtime.getURL('runtime.js'))).text();
@@ -55,5 +76,5 @@ try{
   status.textContent='';
 }finally{
   await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:job=>{if(globalThis.__chatgptOfflineBridge?.job===job)globalThis.__chatgptOfflineBridge.stop();},args:[job]}).catch(()=>{});
-  document.getElementById('progress').hidden=true;document.getElementById('cancel').hidden=true;
+  document.getElementById('progress').hidden=true;if(finishNow)finishNow.hidden=true;cancelButton.hidden=true;
 }

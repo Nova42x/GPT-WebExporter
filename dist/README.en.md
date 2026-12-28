@@ -28,8 +28,8 @@ Works with Microsoft Edge and Google Chrome.
 1. Download the extension ZIP from the [release page](https://github.com/Nova42x/GPT-WebExporter/releases/latest) and extract it to a permanent folder.
 2. Open `edge://extensions` in Edge or `chrome://extensions` in Chrome.
 3. Enable **Developer mode**, select **Load unpacked**, and choose the folder containing `manifest.json`.
-4. Open the ChatGPT conversation you want to save and wait for the response to finish. For long conversations, scroll to load the content you want to include.
-5. Click **GPT-WebExporter** in the toolbar. A new tab displays progress, and the HTML downloads automatically when ready.
+4. Open the ChatGPT conversation you want to save and wait for the response to finish.
+5. Click **GPT-WebExporter** in the toolbar. A new tab displays progress; for long paginated conversations, the extension automatically scrolls to load earlier messages (you can click **Save loaded messages now** at any time to stop scanning early and export what is already loaded), then restores your scroll position and downloads the HTML automatically when ready.
 6. Open the downloaded file in Edge or Chrome to read and use its interactive components offline.
 
 Keep the source conversation open during export and leave the progress tab open until the download starts. Use the export report to check message counts and resource results. Buttons such as “Continue to the next stage” display their original prompts for copying into the source conversation. Citation links open the corresponding web pages.
