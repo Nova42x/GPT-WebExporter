@@ -1,1 +1,31 @@
-{"name":"gpt-webexporter","version":"0.2.0","private":true,"type":"module","engines":{"node":">=22.0.0"},"scripts":{"build":"node scripts/build.mjs","test":"node --test tests/*.test.mjs","verify:version":"node scripts/verify-version.mjs","package:release":"node scripts/package-release.mjs"},"dependencies":{"react":"^19.1.0","react-dom":"^19.1.0","recharts":"^3.9.0"},"devDependencies":{"esbuild":"^0.25.0","jsdom":"^26.1.0"}}
+{
+	"name": "gpt-webexporter",
+	"version": "0.2.0",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=22.0.0"
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"test": "node --test tests/*.test.mjs",
+		"verify:version": "node scripts/verify-version.mjs",
+		"package:release": "node scripts/package-release.mjs",
+		"lint": "biome lint .",
+		"format": "biome format --write .",
+		"format:check": "biome format .",
+		"check": "biome check .",
+		"prepare": "lefthook install"
+	},
+	"dependencies": {
+		"react": "^19.1.0",
+		"react-dom": "^19.1.0",
+		"recharts": "^3.9.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.12",
+		"esbuild": "^0.25.0",
+		"jsdom": "^26.1.0",
+		"lefthook": "^2.3.3"
+	}
+}
