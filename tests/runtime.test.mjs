@@ -171,7 +171,7 @@ test('real MySQL radio and grid layout attributes match the original page across
 
 test('fallback follow-up modal in runtime exposes accessible dialog and labeled textarea',async()=>{
  const code='DIL.render(__dil.jsx("button",{onClick:()=>GenUI.issueNewTurn("继续解释两阶段提交")}, "继续提问"));';
- const {root,app}=await mount({code});
+ const {root,app}=await mount({code},{locale:'zh-CN'});
  const trigger=root.querySelector('button');
  trigger.focus();
  await click(trigger);
@@ -324,7 +324,7 @@ test('LearningQuiz native template branch scores, renders feedback paragraphs, a
  };
  const localTemplates={classes:{text:{className:'quiz-text-sm'}},quizTemplates:{'synthetic-native-quiz':nativeHtml}};
  let app;const root=setup();
- await act(async()=>{app=mountArchivedComponent(root,record,localTemplates);});
+ await act(async()=>{app=mountArchivedComponent(root,record,localTemplates,{locale:'zh-CN'});});
  const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
  assert.ok(getQuiz().textContent.includes('1/2'));
  assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').disabled,true);
@@ -407,7 +407,7 @@ test('LearningQuiz fallback React branch scores, advances, resets, and preserves
   ]}));`
  };
  let app;const root=setup();
- await act(async()=>{app=mountArchivedComponent(root,record,{});});
+ await act(async()=>{app=mountArchivedComponent(root,record,{},{locale:'zh-CN'});});
  const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
  assert.ok(getQuiz().textContent.includes('1 / 2'));
  assert.equal(button(getQuiz(),'检查答案').disabled,true);
@@ -451,7 +451,7 @@ test('LearningQuiz fallback React branch scores, advances, resets, and preserves
   ]}));`
  };
  const legacyRoot=setup();let legacyApp;
- await act(async()=>{legacyApp=mountArchivedComponent(legacyRoot,legacyRecord,{});});
+ await act(async()=>{legacyApp=mountArchivedComponent(legacyRoot,legacyRecord,{},{locale:'zh-CN'});});
  const legacyQuiz=()=>legacyRoot.querySelector('[data-offline-learning-quiz]');
  await click(legacyQuiz().querySelector('[data-quiz-value="0"]'));
  await click(button(legacyQuiz(),'检查答案'));
@@ -513,7 +513,7 @@ test('repeated state updates with icons, math, code blocks, widgets, and Learnin
    }));`,
   };
   let app;
-  await act(async()=>{app=mountArchivedComponent(root,customRecord,customTemplates);});
+  await act(async()=>{app=mountArchivedComponent(root,customRecord,customTemplates,{locale:'zh-CN'});});
   // Initial mount lazily parses only used templates (icon, math, codeBlock, widgetHtml, quiz cleanHTML + quiz DOM parse = 6)
   assert.equal(parseCalls,6);
   assert.equal(root.querySelector('[data-offline-widget="w-1"] img').getAttribute('src'),'data:image/png;base64,AA==');

@@ -1,5 +1,6 @@
 import {createCssUrlRegex, decodeDataUrlText, inlineSvgUses} from './svg-assets.js';
 import {createAccessibleDialog} from './accessible-dialog.js';
+import {assetKindLabel,getArchiveBootstrapMessages,resolveLocale,t} from './i18n.js';
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jsonForHtml = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -18,7 +19,8 @@ export function sanitizeHtml(document, html) {
 }
 
 // CSS URLs are acquired once per original absolute URL. Nothing is fetched by the archive.
-export async function inlineResources(snapshot, fetchAsset, report, progress = () => {}) {
+export async function inlineResources(snapshot, fetchAsset, report, progress = () => {}, locale) {
+  const activeLocale = resolveLocale({locale: locale || snapshot.locale, htmlLang: snapshot.htmlAttrs?.lang});
   const cache = new Map();
   const cssCache = new Map();
   let running=0;const queue=[];
@@ -34,19 +36,19 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
     if (!cache.has(absolute)) cache.set(absolute, (async () => {
       try {
         const result = await limited(()=>fetchAsset(absolute));
-        if (!result?.dataUrl) throw new Error('资源响应为空');
+        if (!result?.dataUrl) throw new Error(t(activeLocale,'archive.errorEmptyResponse'));
         report.assets.saved++;
         return result.dataUrl;
       } catch (error) {
         report.assets.failed++;
-        report.warnings.push(`${purpose}未保存：${absolute.split('?')[0]}（${error.message}）`);
+        report.warnings.push(t(activeLocale,'archive.warningAssetNotSaved',{purpose,url:absolute.split('?')[0],message:error.message}));
         return ''; // Never leave an authenticated or expiring URL in an offline file.
       }
     })());
     return cache.get(absolute);
   };
   async function rewriteCss(text, base, depth = 0, ancestors = new Set()) {
-    if (depth > 8) { report.warnings.push('CSS import 层级过深，已停止递归'); return ''; }
+    if (depth > 8) { report.warnings.push(t(activeLocale,'archive.warningCssImportDepth')); return ''; }
     const imports = [...text.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']\s*\)?([^;]*);/gi)];
     if (imports.length) {
       const resolved = await Promise.all(imports.map(async match => {
@@ -59,7 +61,7 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
           const imported = await rewriteCss(response.text ?? decodeDataUrlText(response.dataUrl), url, depth + 1, nextAncestors);
           return match[2].trim() ? `@media ${match[2].trim()}{${imported}}` : imported;
         } catch (error) {
-          report.warnings.push(`CSS import 未保存：${match[1]}（${error.message}）`);
+          report.warnings.push(t(activeLocale,'archive.warningCssImportNotSaved',{url:match[1],message:error.message}));
           return '';
         }
       }));
@@ -72,7 +74,7 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
       text = rebuilt + text.slice(cursor);
     }
     const refs = [...text.matchAll(createCssUrlRegex())];
-    const replacements = await Promise.all(refs.map(async m => [m[0], await acquire(m[1] ?? m[2] ?? m[3], base, '样式资源')]));
+    const replacements = await Promise.all(refs.map(async m => [m[0], await acquire(m[1] ?? m[2] ?? m[3], base, assetKindLabel(activeLocale,'styleResource'))]));
     const map = new Map(replacements);
     return text.replace(createCssUrlRegex(), m => `url("${map.get(m) || ''}")`);
   }
@@ -81,18 +83,18 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
     try {
       const href = sheet.href ? (snapshot.url ? new URL(sheet.href, snapshot.url).href : new URL(sheet.href).href) : sheet.href;
       const text = sheet.text ?? (await fetchCss(href)).text;
-      if (typeof text !== 'string') throw new Error('样式表不是文本');
+      if (typeof text !== 'string') throw new Error(t(activeLocale,'archive.errorStylesheetNotText'));
       return await rewriteCss(text, href || snapshot.url, 0, href ? new Set([href]) : new Set());
     } catch (error) {
-      report.warnings.push(`样式表未保存：${sheet.href || i}（${error.message}）`);
+      report.warnings.push(t(activeLocale,'archive.warningStylesheetNotSaved',{target:sheet.href || i,message:error.message}));
       return null;
     } finally {
       completedStyles++;
-      progress(`保存样式 ${completedStyles}/${snapshot.styles.length}`);
+      progress(t(activeLocale,'archive.progressSavingStyle',{current:completedStyles,total:snapshot.styles.length}));
     }
   }))).filter(item => item !== null);
   // Resources in current visible DOM also cover CSS backgrounds and attachments.
-  const replacements = await Promise.all(snapshot.assets.map(async item => ({...item, dataUrl: await acquire(item.url, snapshot.url, item.kind || '图片')})));
+  const replacements = await Promise.all(snapshot.assets.map(async item => ({...item, dataUrl: await acquire(item.url, snapshot.url, assetKindLabel(activeLocale, item.kind || 'image'))})));
   const resourceMap = Object.fromEntries(replacements.map(item => [item.url, item.dataUrl]));
   for (const item of replacements) {
     if (item.absoluteUrl) resourceMap[item.absoluteUrl] = item.dataUrl;
@@ -160,9 +162,10 @@ function frameBootstrap() {
     if(event.source===parent&&event.data?.type==='archive-theme'){document.documentElement.setAttribute('data-theme',event.data.theme);document.documentElement.classList.toggle('dark',event.data.theme==='dark');return;}
     if (event.source !== parent || event.data?.type !== 'archive-init' || initialized) return;
     initialized = true;
-    const {record, runtime, css, templates, htmlAttrs, resourceMap} = event.data;
+    const {record, runtime, css, templates, htmlAttrs, resourceMap, locale, messages} = event.data;
     try {
       Object.entries(htmlAttrs || {}).forEach(([k,v]) => document.documentElement.setAttribute(k,v));
+      if (locale && !document.documentElement.getAttribute('lang')) document.documentElement.setAttribute('lang', locale);
       const style = document.createElement('style');
       style.textContent = css + '\nhtml,body{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;background:transparent!important;overflow:hidden!important}#root{min-width:0;min-height:0!important;height:auto!important;max-height:none!important}';
       document.head.appendChild(style);
@@ -170,8 +173,8 @@ function frameBootstrap() {
       new ResizeObserver(observeSize).observe(root);
       new MutationObserver(observeSize).observe(root,{childList:true,subtree:true,characterData:true});
       let failed=false;
-      await window.ChatGPTOffline.mountArchivedComponent(root, record, {...templates, resourceMap},{onAction:payload=>{if(payload.type==='open-link'){send('open-link',{url:payload.url});return true;}if(payload.type==='followup'){send('followup',{prompt:payload.prompt});return true;}return false;},onError:error=>{failed=true;send('error',{message:error.message});},onReady:details=>{
-        if(details.unsupported?.length){failed=true;send('error',{message:'尚未支持的组件：'+details.unsupported.join(', ')});}
+      await window.ChatGPTOffline.mountArchivedComponent(root, record, {...templates, resourceMap, locale},{locale,onAction:payload=>{if(payload.type==='open-link'){send('open-link',{url:payload.url});return true;}if(payload.type==='followup'){send('followup',{prompt:payload.prompt});return true;}return false;},onError:error=>{failed=true;send('error',{message:error.message});},onReady:details=>{
+        if(details.unsupported?.length){failed=true;send('error',{message:(messages?.unsupportedComponents||'Unsupported components: ')+details.unsupported.join(', ')});}
       }});
       if(!failed){send('mounted'); observeSize();}
     } catch(error) { send('error',{message:error.message}); }
@@ -181,6 +184,7 @@ function frameBootstrap() {
 
 function archiveBootstrap(createAccessibleDialog) {
   const data = JSON.parse(document.getElementById('archive-data').textContent);
+  const messages = data.messages || {};
   const components = Array.isArray(data.components) ? data.components : [];
   const css = typeof data.css === 'string' ? data.css : (document.getElementById('archive-page-css')?.textContent || '');
   const resourceMap = data.resourceMap || (Array.isArray(data.assets) && data.resourceIndex
@@ -207,7 +211,7 @@ function archiveBootstrap(createAccessibleDialog) {
     if (index < 0 || event.data?.archive !== true) return;
     const frame = frames[index], item = components[index];
     if (event.data.type === 'ready') {
-      event.source.postMessage({type:'archive-init',record:item.record,runtime:data.runtime,css,templates:data.templates,htmlAttrs:data.htmlAttrs,resourceMap}, '*');
+      event.source.postMessage({type:'archive-init',record:item.record,runtime:data.runtime,css,templates:data.templates,htmlAttrs:data.htmlAttrs,resourceMap,locale:data.locale,messages}, '*');
     } else if (event.data.type === 'height' && Number.isFinite(event.data.height)) {
       frame.style.height = Math.min(1000000,Math.max(100,event.data.height))+'px';
     } else if (event.data.type === 'mounted') {
@@ -217,20 +221,20 @@ function archiveBootstrap(createAccessibleDialog) {
     } else if (event.data.type === 'error') {
       const fallback = frame.parentElement.querySelector('.archive-fallback');
       fallback.hidden=false; frame.hidden=true;
-      const note=document.createElement('p'); note.className='archive-static-warning'; note.textContent='交互组件启动失败，显示保存时的原版快照：'+event.data.message; fallback.prepend(note);
+      const note=document.createElement('p'); note.className='archive-static-warning'; note.textContent=(messages.fallbackErrorPrefix||'Interactive component failed to start; showing the saved native snapshot: ')+event.data.message; fallback.prepend(note);
     } else if(event.data.type==='open-link'&&allowedLinks[index].has(event.data.url)){
       window.open(event.data.url,'_blank','noopener,noreferrer');
     } else if(event.data.type==='followup'){
       const status=document.createElement('p');status.className='archive-dialog-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const actions=document.createElement('div');actions.className='archive-dialog-actions';
-      const copy=document.createElement('button');copy.type='button';copy.setAttribute('data-primary','');copy.textContent='复制提问';
+      const copy=document.createElement('button');copy.type='button';copy.setAttribute('data-primary','');copy.textContent=messages.copyPrompt||'Copy prompt';
       const modal=createAccessibleDialog({
         doc:document,
-        title:'原始后续提问',
-        description:'已保留原始提问，可复制后返回原对话继续。',
-        field:{label:'后续提问内容',value:String(event.data.prompt||'')},
+        title:messages.followupTitle||'Original follow-up prompt',
+        description:messages.followupPrompt||'The original follow-up prompt has been preserved. Copy it and return to the original conversation to continue.',
+        field:{label:messages.followupFieldLabel||'Follow-up prompt',value:String(event.data.prompt||'')},
         content:[status,actions],
-        closeLabel:'关闭',
+        closeLabel:messages.close||'Close',
         removeOnClose:true,
       });
       modal.dialog.className='archive-dialog';
@@ -241,11 +245,11 @@ function archiveBootstrap(createAccessibleDialog) {
         const prompt=modal.fieldEl;const text=prompt.value;let copied=false;
         try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);copied=true;}}catch{}
         if(!copied){prompt.focus();prompt.select();try{copied=!!document.execCommand?.('copy');}catch{}}
-        if(copied){showStatus('已复制');}else{prompt.focus();prompt.select();showStatus('复制失败，请按 Ctrl+C / Cmd+C 手动复制');}
+        if(copied){showStatus(messages.copied||'Copied');}else{prompt.focus();prompt.select();showStatus(messages.copyFailedManual||'Copy failed. Press Ctrl+C / Cmd+C to copy manually.');}
       };
       actions.append(copy);
       if(sourceUrl){
-        const open=document.createElement('a');open.href=sourceUrl;open.target='_blank';open.rel='noopener noreferrer';open.textContent='打开原对话';
+        const open=document.createElement('a');open.href=sourceUrl;open.target='_blank';open.rel='noopener noreferrer';open.textContent=messages.openOriginal||'Open original conversation';
         actions.append(open);
       }
       actions.append(modal.closeButton);
@@ -259,14 +263,14 @@ function archiveBootstrap(createAccessibleDialog) {
     const trigger=event.target.closest?.('.archive-message button.archive-image-trigger');
     const image=trigger?.querySelector('img')||event.target.closest?.('.archive-message img');
     if(!/^data:/i.test(image?.src||''))return;
-    const title=(image.alt||'').trim()||'图片预览';
+    const title=(image.alt||'').trim()||messages.imagePreview||'Image preview';
     const full=document.createElement('img');full.src=image.src;full.alt=image.alt||title;
     const actions=document.createElement('div');actions.className='archive-dialog-actions';
     const modal=createAccessibleDialog({
       doc:document,
       title,
       content:[full,actions],
-      closeLabel:'关闭',
+      closeLabel:messages.close||'Close',
       removeOnClose:true,
     });
     modal.dialog.className='archive-dialog archive-dialog--lightbox';
@@ -290,14 +294,15 @@ function archiveBootstrap(createAccessibleDialog) {
   }
 }
 
-export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgress = () => {}}) {
-  const report = {version:1,exportedAt:new Date().toISOString(),messages:snapshot.messages.length,interactive:0,static:0,assets:{saved:0,failed:0},warnings:[...(snapshot.warnings||[])]};
-  const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress);
+export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgress = () => {}, locale: requestedLocale}) {
+  const locale = resolveLocale({locale: requestedLocale || snapshot.locale, htmlLang: snapshot.htmlAttrs?.lang});
+  const report = {version:1,locale,exportedAt:new Date().toISOString(),messages:snapshot.messages.length,interactive:0,static:0,assets:{saved:0,failed:0},warnings:[...(snapshot.warnings||[])]};
+  const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress,locale);
   const components=[];
   const spriteCache=new Map();
   const rewriteHtml = (html, {wrapImages = false} = {}) => {
     const document = snapshot.document;
-    if (!document) throw new Error('打包器需要 DOM document 以清理静态快照');
+    if (!document) throw new Error(t(locale,'archive.errorMissingDocument'));
     const template=document.createElement('template');template.innerHTML=sanitizeHtml(document,html);
     template.content.querySelectorAll('[src],[poster],image').forEach(e=>{
       for(const name of ['src','poster','href','xlink:href']) {
@@ -314,40 +319,43 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'archive-image-trigger';
-        if (!(img.getAttribute('alt') || '').trim()) button.setAttribute('aria-label', '查看大图');
+        if (!(img.getAttribute('alt') || '').trim()) button.setAttribute('aria-label', t(locale, 'archive.viewFullImage'));
         img.before(button);
         button.append(img);
       }
     }
-    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url,spriteCache);
+    const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url,spriteCache,locale);
     report.warnings.push(...flattened.warnings);
     return flattened.html;
   };
   const messages=snapshot.messages.map(message=>{
     const fallback=rewriteHtml(message.html,{wrapImages:true});
-    const role=message.role==='user'?'你':'ChatGPT';
+    const role=message.role==='user'?t(locale,'archive.roleUser'):'ChatGPT';
     const record=message.component;
     if(record?.code && runtimeSource){
       const index=components.length; components.push({record});report.interactive++;
-      return `<section class="archive-message" data-message-id="${escapeHtml(message.id)}"><p class="archive-role">${role}</p><div class="archive-fallback">${fallback}</div><iframe hidden class="archive-frame" data-archive-index="${index}" title="${role} 的交互回答 ${index+1}" sandbox="allow-scripts" scrolling="no"></iframe></section>`;
+      return `<section class="archive-message" data-message-id="${escapeHtml(message.id)}"><p class="archive-role">${escapeHtml(role)}</p><div class="archive-fallback">${fallback}</div><iframe hidden class="archive-frame" data-archive-index="${index}" title="${escapeHtml(t(locale,'archive.frameTitle',{role,index:index+1}))}" sandbox="allow-scripts" scrolling="no"></iframe></section>`;
     }
     report.static++;
-    return `<section class="archive-message ${message.role==='user'?'archive-user':''}" data-message-id="${escapeHtml(message.id)}"><p class="archive-role">${role}</p>${fallback}</section>`;
+    return `<section class="archive-message ${message.role==='user'?'archive-user':''}" data-message-id="${escapeHtml(message.id)}"><p class="archive-role">${escapeHtml(role)}</p>${fallback}</section>`;
   }).join('\n');
-  if(!report.interactive)report.warnings.push('未发现可恢复的 DIL 源码；已保存原版静态内容。');
+  if(!report.interactive)report.warnings.push(t(locale,'archive.warningNoInteractiveSource'));
   const sourceUrl=typeof snapshot.url==='string'&&/^https?:\/\//i.test(snapshot.url.trim())?snapshot.url.trim():'';
+  const htmlAttrsObj={...(snapshot.htmlAttrs||{}),lang:snapshot.htmlAttrs?.lang||locale};
+  const bootstrapMessages=getArchiveBootstrapMessages(locale);
   let data;
   if(components.length){
-    const templates={...(snapshot.templates||{})};
+    const templates={...(snapshot.templates||{}),locale};
     for(const key of ['widgetHtml','codeBlocks','math','quizTemplates']){
       if(templates[key])templates[key]=Object.fromEntries(Object.entries(templates[key]).map(([id,html])=>[id,rewriteHtml(html)]));
     }
     const {assets,resourceIndex}=packResourceMap(resourceMap);
-    data={runtime:runtimeSource,assets,resourceIndex,templates,htmlAttrs:snapshot.htmlAttrs||{},...(sourceUrl?{sourceUrl}:{}),components,frameBootstrap:`(${frameBootstrap.toString()})();`};
+    data={locale,messages:bootstrapMessages,runtime:runtimeSource,assets,resourceIndex,templates,htmlAttrs:htmlAttrsObj,...(sourceUrl?{sourceUrl}:{}),components,frameBootstrap:`(${frameBootstrap.toString()})();`};
   }else{
-    data={components:[]};
+    data={locale,messages:bootstrapMessages,...(sourceUrl?{sourceUrl}:{}),components:[]};
   }
-  const attrs=Object.entries(snapshot.htmlAttrs||{}).filter(([key])=>['class','lang','dir','data-theme','style'].includes(key)).map(([key,value])=>`${key}="${escapeHtml(value)}"`).join(' ');
-  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style id="archive-page-css">${css.replace(/<\/style/gi,'<\\/style')}</style><style>${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>离线存档 · ${report.messages} 条消息 · ${report.interactive} 个交互回答</p>${sourceUrl?`<p><a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">打开原对话</a></p>`:""}<div class="archive-toolbar"><button id="archive-print">打印</button></div></header>${messages}<details class="archive-report"><summary>导出报告${report.warnings.length?`（${report.warnings.length} 项提示）`:''}</summary><p>保存资源 ${report.assets.saved} 项，失败 ${report.assets.failed} 项。当前选中对话分支；未生成的后续回复不在存档内。</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})(${createAccessibleDialog.toString()});</script></body></html>`;
+  const attrs=Object.entries(htmlAttrsObj).filter(([key])=>['class','lang','dir','data-theme','style'].includes(key)).map(([key,value])=>`${key}="${escapeHtml(value)}"`).join(' ');
+  const reportSummary=report.warnings.length?t(locale,'archive.reportSummaryWithWarnings',{count:report.warnings.length}):t(locale,'archive.reportSummary');
+  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style id="archive-page-css">${css.replace(/<\/style/gi,'<\\/style')}</style><style>${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>${escapeHtml(t(locale,'archive.metaSummary',{messages:report.messages,interactive:report.interactive}))}</p>${sourceUrl?`<p><a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t(locale,'archive.openOriginal'))}</a></p>`:""}<div class="archive-toolbar"><button id="archive-print">${escapeHtml(t(locale,'archive.print'))}</button></div></header>${messages}<details class="archive-report"><summary>${escapeHtml(reportSummary)}</summary><p>${escapeHtml(t(locale,'archive.reportDetails',{saved:report.assets.saved,failed:report.assets.failed}))}</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})(${createAccessibleDialog.toString()});</script></body></html>`;
   return {html,report};
 }

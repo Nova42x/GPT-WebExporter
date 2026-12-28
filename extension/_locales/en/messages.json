@@ -1,0 +1,91 @@
+{
+  "extDescription": {
+    "message": "Save the current ChatGPT conversation as a single-file HTML archive preserving native styles and interactive Intelligent UI.",
+    "description": "Extension description shown in Chrome extensions page."
+  },
+  "actionTitle": {
+    "message": "Export current ChatGPT conversation",
+    "description": "Toolbar action tooltip."
+  },
+  "badgeOpenChat": {
+    "message": "CHAT",
+    "description": "Short badge text (max 4 chars) shown when clicked outside a ChatGPT conversation."
+  },
+  "exportPageTitle": {
+    "message": "GPT-WebExporter · Export Current Conversation",
+    "description": "Document title for the export progress page."
+  },
+  "exportHeadingWorking": {
+    "message": "Saving current conversation",
+    "description": "Main heading while export is in progress."
+  },
+  "exportHeadingDone": {
+    "message": "Offline HTML ready",
+    "description": "Main heading when export succeeds."
+  },
+  "exportHeadingCancelled": {
+    "message": "Export cancelled",
+    "description": "Main heading when export is cancelled."
+  },
+  "exportHeadingFailed": {
+    "message": "Export failed",
+    "description": "Main heading when export fails."
+  },
+  "exportStatusPreparing": {
+    "message": "Preparing to collect messages…",
+    "description": "Initial status message."
+  },
+  "exportStatusCancelled": {
+    "message": "Cancelled",
+    "description": "Status message shown after clicking cancel."
+  },
+  "exportStatusDownloadStarted": {
+    "message": "Download started. You can open it from your browser's downloads list.",
+    "description": "Status message shown once download begins."
+  },
+  "exportButtonDownloadAgain": {
+    "message": "Download HTML again",
+    "description": "Button label to re-trigger download."
+  },
+  "exportButtonCancel": {
+    "message": "Cancel export",
+    "description": "Button label to cancel export."
+  },
+  "exportDetailsReport": {
+    "message": "View export report",
+    "description": "Summary label for expandable JSON report."
+  },
+  "exportNoteLocal": {
+    "message": "Generated locally on your device. Exports the currently selected branch; generating new replies and other server actions still require returning to the original conversation.",
+    "description": "Footer note explaining local generation."
+  },
+  "exportSummary": {
+    "message": "$MESSAGES$ messages · $INTERACTIVE$ interactive replies · $SIZE$ MB",
+    "description": "Summary line after export finishes.",
+    "placeholders": {
+      "messages": { "content": "$1" },
+      "interactive": { "content": "$2" },
+      "size": { "content": "$3" }
+    }
+  },
+  "exportDefaultFilename": {
+    "message": "ChatGPT-conversation",
+    "description": "Fallback filename when conversation has no title."
+  },
+  "errorExportCancelled": {
+    "message": "Export cancelled",
+    "description": "Error thrown when user cancels export."
+  },
+  "errorMissingTab": {
+    "message": "Missing conversation tab",
+    "description": "Error when tab query parameter is missing or invalid."
+  },
+  "errorNoPageResponse": {
+    "message": "Page did not respond",
+    "description": "Error when collector script returns no response."
+  },
+  "errorAssetTooLarge": {
+    "message": "Single resource exceeds 50 MB",
+    "description": "Error when a fetched resource exceeds 50 MB."
+  }
+}

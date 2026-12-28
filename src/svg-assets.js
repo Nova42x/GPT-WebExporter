@@ -1,3 +1,5 @@
+import {resolveLocale,t} from './i18n.js';
+
 const SVG = 'http://www.w3.org/2000/svg';
 const XLINK = 'http://www.w3.org/1999/xlink';
 const hrefOf = element => element.getAttribute('href') || element.getAttributeNS(XLINK, 'href') || element.getAttribute('xlink:href') || '';
@@ -32,8 +34,8 @@ export function decodeDataUrlText(url) {
   return decodeURIComponent(url.slice(comma + 1));
 }
 
-function dataText(url) {
-  if (!url || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error('SVG sprite resource is not an SVG data URL');
+function dataText(url, locale) {
+  if (!url || !/^data:(?:image\/svg\+xml|text\/xml|application\/xml)(?:;[^,]*)?,/i.test(url)) throw new Error(t(locale, 'svg.errorNotSvgDataUrl'));
   return decodeDataUrlText(url);
 }
 
@@ -50,7 +52,10 @@ function copyAttributes(from, to, skipped = []) {
  * HTML and XML are parsed in detached trees; no captured scripts execute.
  * Missing symbols become empty g elements and are reported, never remote uses.
  */
-export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = document.baseURI, spriteCache = new Map()) {
+export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = document.baseURI, spriteCacheOrLocale = new Map(), localeArg) {
+  const spriteCache = spriteCacheOrLocale instanceof Map ? spriteCacheOrLocale : new Map();
+  const locale = typeof spriteCacheOrLocale === 'string' ? spriteCacheOrLocale : localeArg;
+  const activeLocale = resolveLocale({ locale, htmlLang: document?.documentElement?.lang });
   const template = document.createElement('template');
   template.innerHTML = html;
   const warnings = [];
@@ -68,15 +73,15 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
   function spriteFor(href, base) {
     const absolute = new URL(href, base).href;
     const hashAt = absolute.lastIndexOf('#');
-    if (hashAt < 0 || hashAt === absolute.length - 1) throw new Error('SVG use has no symbol fragment');
+    if (hashAt < 0 || hashAt === absolute.length - 1) throw new Error(t(activeLocale, 'svg.errorNoSymbolFragment'));
     const symbolId = decodeURIComponent(absolute.slice(hashAt + 1));
     const sourceUrl = absolute.slice(0, hashAt);
     let entry = spriteCache.get(sourceUrl);
     if (!entry) {
       const dataUrl = resourceFor(href, absolute);
-      if (!dataUrl) throw new Error('SVG sprite was not saved');
-      const sprite = new Parser().parseFromString(dataText(dataUrl), 'image/svg+xml');
-      if (sprite.querySelector('parsererror') || sprite.documentElement.localName !== 'svg') throw new Error('SVG sprite XML could not be parsed');
+      if (!dataUrl) throw new Error(t(activeLocale, 'svg.errorSpriteNotSaved'));
+      const sprite = new Parser().parseFromString(dataText(dataUrl, activeLocale), 'image/svg+xml');
+      if (sprite.querySelector('parsererror') || sprite.documentElement.localName !== 'svg') throw new Error(t(activeLocale, 'svg.errorSpriteParseFailed'));
       const symbolsById = new Map();
       for (const element of sprite.querySelectorAll('[id]')) {
         const id = element.id || element.getAttribute('id');
@@ -99,7 +104,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
     }
     const { sprite, symbolsById, defsById, defsStyles } = entry;
     const symbol = symbolsById.get(symbolId);
-    if (!symbol) throw new Error(`SVG symbol ${symbolId} is missing`);
+    if (!symbol) throw new Error(t(activeLocale, 'svg.errorSymbolMissing', { id: symbolId }));
     return { sprite, symbol, defsById, defsStyles, sourceUrl, symbolId };
   }
   function failed(use, href, error) {
@@ -107,7 +112,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
     copyAttributes(use, group, ['href', 'xlink:href', 'x', 'y', 'width', 'height']);
     group.setAttribute('data-offline-svg-missing', '');
     use.replaceWith(group); missing++;
-    warnings.push(`SVG icon was not saved: ${href} (${error.message})`);
+    warnings.push(t(activeLocale, 'svg.warningNotSaved', { href, message: error.message }));
   }
   function expand(use, base, ancestors = new Set(), localSprite = null) {
     const href = hrefOf(use);
@@ -116,7 +121,7 @@ export function inlineSvgUses(document, html, resourceMap = {}, baseUrl = docume
       const targetHref = href.startsWith('#') ? localSprite.sourceUrl + href : href;
       const { sprite, symbol, defsById, defsStyles, sourceUrl, symbolId } = spriteFor(targetHref, base);
       const identity = `${sourceUrl}#${symbolId}`;
-      if (ancestors.has(identity) || ancestors.size > 30) throw new Error('SVG sprite contains a cyclic use reference');
+      if (ancestors.has(identity) || ancestors.size > 30) throw new Error(t(activeLocale, 'svg.errorCyclicReference'));
       const nextAncestors = new Set(ancestors); nextAncestors.add(identity);
       const group = document.createElementNS(SVG, 'g');
       copyAttributes(use, group, ['href', 'xlink:href', 'x', 'y', 'width', 'height']);

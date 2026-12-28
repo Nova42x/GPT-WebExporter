@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useId } from 'react';
 import {makeChartComponent} from './chart-components.js';
+import {resolveLocale,t} from './i18n.js';
 
 const h = React.createElement;
 const TextContext = createContext(false);
@@ -54,8 +55,17 @@ export function captureStyleTemplates(document,scope=document) {
     const content=n.querySelector('code')?.textContent||n.textContent;
     if(content)codeBlocks[content]=n.closest('[data-d-component="code-block"],.contain-inline-size')?.outerHTML||n.outerHTML;
   }
+  const isLearningQuizContainer=node=>{
+    const optionGroups=[...node.querySelectorAll('[role="group"]')].filter(g=>g.querySelector('[class*="MarkdownContent"]'));
+    if(!optionGroups.length)return false;
+    const firstOption=optionGroups[0];
+    const hasProgress=[...node.querySelectorAll('[data-d-component="text"],span,p,div')].some(el=>!el.children.length&&!el.closest('[role="group"],pre,code')&&/^\d+\s*\/\s*\d+$/.test(el.textContent.trim()));
+    if(!hasProgress)return false;
+    const headerButtons=[...node.querySelectorAll('button')].filter(b=>!b.closest('[role="group"]')&&(b.compareDocumentPosition(firstOption)&4)!==0&&(b.querySelector('svg')||b.hasAttribute('aria-label')));
+    return headerButtons.length>=2;
+  };
   for(const response of scope.querySelectorAll('[data-dil-message-id]')) {
-    const quiz=[...response.children].find(n=>n.querySelector('[aria-label="复制测验"]')&&n.querySelector('[role="group"]'));
+    const quiz=[...response.children].find(isLearningQuizContainer);
     if(quiz)quizTemplates[response.getAttribute('data-dil-message-id')]=quiz.outerHTML;
   }
   // Some page builds label a widget container explicitly; these are inert
@@ -97,7 +107,8 @@ function cleanHTML(html,resources={}) {
   return doc.body.innerHTML;
 }
 
-export function createComponents(templates={}, record={}, onAction=()=>{}) {
+export function createComponents(templates={}, record={}, onAction=()=>{}, options={}) {
+  const locale=resolveLocale({locale:options.locale||templates.locale});
   const cls=t=>templates.classes?.[t]?.className ?? defaults[t]?.[1] ?? '';
   const part=n=>templates.parts?.[n]||partDefaults[n]||'';
   const counts = new Map();
@@ -141,13 +152,13 @@ export function createComponents(templates={}, record={}, onAction=()=>{}) {
       for(const pre of node.querySelectorAll('pre')){pre.style.whiteSpace=wrapped?'pre-wrap':'pre';pre.style.minWidth=wrapped?'0':'max-content';pre.style.overflowWrap=wrapped?'anywhere':'normal';}
       for(const scroll of node.querySelectorAll('.chatgpt-code-scrollport'))scroll.style.minWidth=wrapped?'0':'';
       const button=[...node.querySelectorAll('button')].find(b=>/自动换行|word wrap|line wrap/i.test(b.getAttribute('aria-label')||''));
-      if(button){button.setAttribute('aria-pressed',String(wrapped));button.setAttribute('aria-label',wrapped?'禁用自动换行':'启用自动换行');}
+      if(button){button.setAttribute('aria-pressed',String(wrapped));button.setAttribute('aria-label',wrapped?t(locale,'codeBlock.disableWrap'):t(locale,'codeBlock.enableWrap'));}
     },[wrapped,html]);
     const copy=async button=>{
       const doc=button.ownerDocument;
       const copied=await copyTextLocally(content,doc);
-      if(copied){button.setAttribute('data-offline-copied','');button.setAttribute('title','已复制');}
-      else {const pre=ref.current.querySelector('pre');if(pre){const range=doc.createRange();range.selectNodeContents(pre);const selection=doc.defaultView.getSelection();selection.removeAllRanges();selection.addRange(range);}button.setAttribute('title','已选中代码，请按 Ctrl+C 复制');}
+      if(copied){button.setAttribute('data-offline-copied','');button.setAttribute('title',t(locale,'codeBlock.copied'));}
+      else {const pre=ref.current.querySelector('pre');if(pre){const range=doc.createRange();range.selectNodeContents(pre);const selection=doc.defaultView.getSelection();selection.removeAllRanges();selection.addRange(range);}button.setAttribute('title',t(locale,'codeBlock.copyFallback'));}
     };
     const onClick=e=>{const button=e.target.closest?.('button');if(!button||!e.currentTarget.contains(button))return;const label=button.getAttribute('aria-label')||button.textContent||'';if(/复制|copy/i.test(label)){e.preventDefault();void copy(button);}else if(/自动换行|word wrap|line wrap/i.test(label)){e.preventDefault();setWrapped(v=>!v);}else if(/滚动到底部|scroll to bottom/i.test(label)){e.preventDefault();const scroll=ref.current.querySelector('.chatgpt-code-scrollport')||ref.current.querySelector('pre');if(scroll)scroll.scrollTop=scroll.scrollHeight;}};
     return h('div',{ref,'data-offline-widget':invocationId,'data-offline-code-block':'',onClick,...(html?{dangerouslySetInnerHTML:{__html:cachedCleanHTML(html,templates.resourceMap)}}:{children:h('pre',null,h('code',{'data-language':language},content))})});

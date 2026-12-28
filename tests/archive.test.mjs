@@ -67,7 +67,7 @@ test('createAccessibleDialog assigns unique heading IDs, labels textarea, and re
 test('serialized archiveBootstrap creates accessible follow-up and lightbox dialogs',async()=>{
   const snap=base();
   snap.messages[0].html='<img id="img-alt" src="data:image/png;base64,AA==" alt="系统架构图"><img id="img-no-alt" src="data:image/png;base64,AA==">';
-  const {html}=await buildArchive(snap,{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');}});
+  const {html}=await buildArchive(snap,{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');},locale:'zh-CN'});
   const dom=new JSDOM(html,{runScripts:'dangerously'});
   const doc=dom.window.document;
 
@@ -130,7 +130,7 @@ test('静态消息中的data图片包装为语义按钮并跳过嵌套交互控�
   snapshot.messages=[
     {id:'m1',role:'user',html:`<p><img src="${px}" alt="系统架构图"><img src="${px}" alt=""><img src="/img/chart.png"><a href="https://example.com"><img src="${px}" alt="链接图片"></a><button type="button"><img src="${px}" alt="按钮图片"></button><img src="https://example.com/missing.png" alt="缺失"></p>`}
   ];
-  const {html}=await buildArchive(snapshot,{runtimeSource:'',fetchAsset:async url=>{if(url.endsWith('/img/chart.png'))return {dataUrl:px};throw new Error('404');}});
+  const {html}=await buildArchive(snapshot,{runtimeSource:'',fetchAsset:async url=>{if(url.endsWith('/img/chart.png'))return {dataUrl:px};throw new Error('404');},locale:'zh-CN'});
   const output=new JSDOM(html).window.document;
   const triggers=[...output.querySelectorAll('.archive-message button.archive-image-trigger')];
   assert.equal(triggers.length,3);
@@ -165,7 +165,8 @@ test('静态存档省略 runtime、css、resourceMap 与模板，且保留独立
   assert.ok(styles[1].textContent.includes('.archive-shell'));
   assert.ok(!pageStyle.textContent.includes('.archive-shell'));
   const data=JSON.parse(doc.getElementById('archive-data').textContent);
-  assert.deepEqual(data,{components:[]});
+  assert.deepEqual(data.components,[]);
+  assert.equal(data.locale,'en');
   assert.equal('runtime' in data,false);
   assert.equal('css' in data,false);
   assert.equal('resourceMap' in data,false);
@@ -295,7 +296,7 @@ test('生成共享 .archive-dialog 主题样式与有效 sourceUrl',async()=>{
 });
 
 test('追问弹窗应用主题类、提供复制与原对话链接并支持剪贴板降级',async()=>{
-  const {html}=await buildArchive(base(),{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');}});
+  const {html}=await buildArchive(base(),{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');},locale:'zh-CN'});
   const dom=bootArchiveDom(html);
   const {window}=dom,{document}=window;
   const frame=document.querySelector('.archive-frame');
@@ -371,7 +372,7 @@ test('无效 sourceUrl 时追问弹窗不渲染原对话链接',async()=>{
 test('图片灯箱使用共享主题类且支持点击背景关闭',async()=>{
   const snap=base();
   snap.messages[0].html='<div><img src="data:image/png;base64,iVBORw0KGgo=" alt="示例图"></div>';
-  const {html}=await buildArchive(snap,{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');}});
+  const {html}=await buildArchive(snap,{runtimeSource:'window.ChatGPTOffline={};',fetchAsset:async()=>{throw new Error('unexpected');},locale:'zh-CN'});
   const dom=bootArchiveDom(html);
   const {window}=dom,{document}=window;
   const img=document.querySelector('.archive-message img');
@@ -428,7 +429,7 @@ test('样式表与嵌套 @import 并发拉取且受 6 路并发池限制不死�
     const sub=url.match(/\/(s\d+-[ab])\.css$/);
     if(sub)return {text:`.${sub[1]}{display:block}`};
     throw new Error(`unexpected ${url}`);
-  },report,msg=>progressCalls.push(msg));
+  },report,msg=>progressCalls.push(msg),'zh-CN');
   assert.ok(maxActive>1,`expected parallel CSS fetches, got maxActive=${maxActive}`);
   assert.ok(maxActive<=6,`expected bounded concurrency <= 6, got maxActive=${maxActive}`);
   assert.deepEqual(progressCalls,Array.from({length:8},(_,i)=>`保存样式 ${i+1}/8`));
@@ -522,7 +523,7 @@ test('缓存的 CSS 拉取失败时记录警告并返回空替换而不中断导
     calls.set(url,(calls.get(url)||0)+1);
     if(url.endsWith('ok.css'))return {text:'@import "broken.css";\n.ok{color:green}'};
     throw new Error('503');
-  },report);
+  },report,undefined,'zh-CN');
   assert.equal(calls.get('https://chatgpt.com/cdn/broken.css'),1);
   assert.equal(result.css,'\n.ok{color:green}');
   assert.equal(report.warnings.length,2);

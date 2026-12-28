@@ -4,6 +4,7 @@ import {sanitizeHtml} from './archive.js';
 import {readTransportBridge} from './transport-bridge.js';
 import {displayedMessageRoots,restrictToCurrentMessages} from './capture-scope.js';
 import {captureControlState} from './control-state.js';
+import {resolveLocale,t} from './i18n.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
@@ -37,9 +38,10 @@ export function indexComponentsById(components) {
   return componentsById;
 }
 
-export async function collectSnapshot(document, {loadHistory=false,onProgress=()=>{},signal,job}={}) {
+export async function collectSnapshot(document, {loadHistory=false,onProgress=()=>{},signal,job,locale:requestedLocale}={}) {
+  const locale=resolveLocale({locale:requestedLocale,htmlLang:document.documentElement?.getAttribute('lang')});
   const initialPath=document.location?.pathname;
-  const assertActive=()=>{if(signal?.aborted)throw new Error('导出已取消');if(document.location?.pathname!==initialPath)throw new Error('导出期间切换了对话，请在目标对话重新导出。');};
+  const assertActive=()=>{if(signal?.aborted)throw new Error(t(locale,'error.exportCancelled'));if(document.location?.pathname!==initialPath)throw new Error(t(locale,'collector.errorNavigatedAway'));};
   const warnings=[];
   const cached=new Map();
   const remember=()=>{
@@ -57,18 +59,18 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   const initialRoots=remember();
   const currentId=document.location?.pathname?.match(/\/c\/([^/?]+)/)?.[1];
   const refreshSource=async()=>{
-    onProgress('刷新当前对话的源码数据');
+    onProgress(t(locale,'collector.progressRefreshSource'));
     const response=await fetch(document.location.href,{credentials:'same-origin',signal:AbortSignal.timeout(30000)});
     if(!response.ok)throw new Error(`HTTP ${response.status}`);
     const freshDocument=new DOMParser().parseFromString(await response.text(),'text/html');
-    const fresh=extractConversationData(freshDocument,{conversationId:currentId});
-    if(fresh.conversationId!==currentId)throw new Error('返回的页面未包含当前对话源码');
+    const fresh=extractConversationData(freshDocument,{conversationId:currentId,locale});
+    if(fresh.conversationId!==currentId)throw new Error(t(locale,'collector.errorMissingSource'));
     return fresh;
   };
-  let initialSource=extractConversationData(document,currentId?{conversationId:currentId}:{});
+  let initialSource=extractConversationData(document,currentId?{conversationId:currentId,locale}:{locale});
   let refreshed=false;
   if(typeof chrome!=='undefined'&&currentId&&(initialSource.conversationId!==currentId||[...cached.values()].some(m=>m.role==='assistant'&&!initialSource.messages.some(s=>s.id===m.id)))){
-    try{initialSource=await refreshSource();refreshed=true;}catch(error){warnings.push(`当前页面源码刷新失败：${error.message}。缺少源码的回答将保留静态快照。`);}
+    try{initialSource=await refreshSource();refreshed=true;}catch(error){warnings.push(t(locale,'collector.warningRefreshFailed',{message:error.message}));}
   }
   const initialIds=new Set([...cached.values()].map(m=>m.id));
   const allLoaded=initialSource.messages.length>0&&!initialSource.pageInfo?.has_previous_page&&!initialSource.pageInfo?.has_next_page&&initialSource.messages.every(m=>initialIds.has(m.id));
@@ -78,44 +80,44 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
     try {
       let stable=0;
       for(let step=0;step<100;step++){
-        assertActive();onProgress(`检查历史消息，已找到 ${cached.size} 条`);
+        assertActive();onProgress(t(locale,'collector.progressCheckingHistory',{count:cached.size}));
         const count=cached.size,height=scrollport.scrollHeight;
         scrollport.scrollTop=Math.max(0,scrollport.scrollTop-Math.max(400,scrollport.clientHeight*.9));
         await delay(220); remember();
         if(scrollport.scrollTop===0&&count===cached.size&&height===scrollport.scrollHeight)stable++;else stable=0;
         if(stable>=5)break;
-        if(step===99)warnings.push('历史消息加载达到时间上限，请核对导出消息数。');
+        if(step===99)warnings.push(t(locale,'collector.warningHistoryTimeout'));
       }
       // Forward pass also captures virtualized turns that unmount while scrolling up.
       for(let step=0;step<150;step++){
         assertActive();remember();
         if(scrollport.scrollTop+scrollport.clientHeight>=scrollport.scrollHeight-3)break;
         scrollport.scrollTop+=Math.max(400,scrollport.clientHeight*.85);await delay(120);
-        if(step===149)warnings.push('对话长度超过采集范围，请核对末尾消息。');
+        if(step===149)warnings.push(t(locale,'collector.warningConversationTooLong'));
       }
       remember();
     } finally {scrollport.scrollTop=originalTop;}
   }
-  assertActive();onProgress('提取原版交互源码和状态');
-  let source=allLoaded||refreshed?initialSource:extractConversationData(document,currentId?{conversationId:currentId}:{});
+  assertActive();onProgress(t(locale,'collector.progressExtracting'));
+  let source=allLoaded||refreshed?initialSource:extractConversationData(document,currentId?{conversationId:currentId,locale}:{locale});
   if(job&&document.defaultView){
-    const observed=await readTransportBridge(document.defaultView,job);
+    const observed=await readTransportBridge(document.defaultView,job,locale);
     warnings.push(...(observed.warnings||[]));
     const pages=(observed.payloads||[]).map(payload=>{
       const match=payload.url.match(/\/message\/([^/]+)\/dil\/view_state$/);
       if(match&&payload.data&&typeof payload.data==='object'&&!Array.isArray(payload.data))return {conversationId:currentId,messages:[],components:[{messageId:match[1],viewState:payload.data.view_state??payload.data}],warnings:[]};
-      return extractConversationData(document,{rootsOnly:[payload.data],conversationId:currentId});
+      return extractConversationData(document,{rootsOnly:[payload.data],conversationId:currentId,locale});
     }).filter(page=>page.rawMessageCount||page.components?.length);
-    if(pages.length)source=mergeConversationSources([source,...pages],{conversationId:currentId,renderedIds:[...cached.keys()]});
+    if(pages.length)source=mergeConversationSources([source,...pages],{conversationId:currentId,renderedIds:[...cached.keys()],locale});
   }
   const missingIds=[...cached.values()].filter(m=>m.role==='assistant'&&!source.messages.some(s=>s.id===m.id));
   if(typeof chrome!=='undefined'&&currentId&&!refreshed&&(source.conversationId!==currentId||missingIds.length)){
     try{
-      source=mergeConversationSources([source,await refreshSource()],{conversationId:currentId,renderedIds:[...cached.keys()]});
-    }catch(error){warnings.push(`当前页面源码刷新失败：${error.message}。缺少源码的回答将保留静态快照。`);}
+      source=mergeConversationSources([source,await refreshSource()],{conversationId:currentId,renderedIds:[...cached.keys()],locale});
+    }catch(error){warnings.push(t(locale,'collector.warningRefreshFailed',{message:error.message}));}
   }
   if(currentId&&source.conversationId&&source.conversationId!==currentId){
-    warnings.push('页面保留了其他对话的初始化数据，已丢弃该数据，仅保存当前对话内容。');
+    warnings.push(t(locale,'collector.warningStaleConversationData'));
     source={messages:[],components:[],warnings:[]};
   }
   warnings.push(...(source.warnings||[]));
@@ -124,7 +126,7 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   // DOM is the selected branch authority. Source records add ordering and interactions.
   const order=new Map(sourceMessages.map((m,i)=>[m.id||m.messageId,i]));
   assertActive();
-  const messages=restrictToCurrentMessages([...cached.values()],source,currentId,warnings);
+  const messages=restrictToCurrentMessages([...cached.values()],source,currentId,warnings,locale);
   if(messages.every(m=>order.has(m.id)))messages.sort((a,b)=>order.get(a.id)-order.get(b.id));
   const currentRoots=messageRoots(document);
   const rootsById=new Map();
@@ -139,9 +141,9 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
     const root=rootsById.get(message.id);
     if(message.component&&root)message.component=captureControlState(message.component,root);
   }
-  if(!messages.length)throw new Error('没有找到当前对话消息。请打开完整的 ChatGPT 对话页面，等待回复完成后重试。');
+  if(!messages.length)throw new Error(t(locale,'collector.errorNoMessages'));
   const streaming=document.querySelector('[data-talvt-turn-state="streaming"],[data-is-streaming="true"],button[data-testid="stop-button"]');
-  if(streaming)warnings.push('当前有回复尚未生成完毕；存档只包含导出时已有的内容。');
+  if(streaming)warnings.push(t(locale,'collector.warningStreaming'));
   const styles=[];
   for(const element of document.querySelectorAll('style,link[rel="stylesheet"]')){
     if(element.tagName==='LINK'){styles.push({href:element.href});continue;}
@@ -160,10 +162,10 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
     assets.set(url,{url,absoluteUrl,kind});
   };
   for(const root of [contentScope]){
-    root.querySelectorAll('img').forEach(e=>{add(e.getAttribute('src'),'图片');if(e.currentSrc)add(e.currentSrc,'图片');});
-    root.querySelectorAll('video,audio,source').forEach(e=>add(e.src,'媒体'));
-    root.querySelectorAll('image').forEach(e=>add(e.getAttribute('href')||e.getAttribute('xlink:href'),'图示'));
-    root.querySelectorAll('use').forEach(e=>{const href=e.getAttribute('href')||e.getAttribute('xlink:href');if(href&&!href.startsWith('#'))add(href.split('#')[0],'SVG 图标');});
+    root.querySelectorAll('img').forEach(e=>{add(e.getAttribute('src'),'image');if(e.currentSrc)add(e.currentSrc,'image');});
+    root.querySelectorAll('video,audio,source').forEach(e=>add(e.src,'media'));
+    root.querySelectorAll('image').forEach(e=>add(e.getAttribute('href')||e.getAttribute('xlink:href'),'illustration'));
+    root.querySelectorAll('use').forEach(e=>{const href=e.getAttribute('href')||e.getAttribute('xlink:href');if(href&&!href.startsWith('#'))add(href.split('#')[0],'svgIcon');});
   }
   const htmlAttrs={};
   for(const key of ['class','lang','dir','data-theme','style']){const value=document.documentElement.getAttribute(key);if(value!==null)htmlAttrs[key]=value;}
@@ -180,7 +182,7 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
     htmlAttrs.style=(htmlAttrs.style||'')+';'+vars;
   }
   const width=selectedRoots.find(e=>messageRole(e)==='assistant')?.getBoundingClientRect().width;
-  const snapshot={version:1,title:source.title||document.title,url:document.location?.href||document.baseURI,width:width>200&&width<1600?width:800,htmlAttrs,messages,styles,assets:[...assets.values()],templates:captureStyleTemplates(document,contentScope),warnings};
+  const snapshot={version:1,locale,title:source.title||document.title,url:document.location?.href||document.baseURI,width:width>200&&width<1600?width:800,htmlAttrs,messages,styles,assets:[...assets.values()],templates:captureStyleTemplates(document,contentScope),warnings};
   return snapshot;
 }
 
@@ -192,16 +194,17 @@ if(typeof chrome!=='undefined'&&chrome.runtime?.onMessage&&globalThis.__chatgptO
     if(message.type==='archive-cancel'){controller?.abort();respond({ok:true});return;}
     if(message.type==='archive-collect-v2'){
       controller=new AbortController();
-      collectSnapshot(document,{loadHistory:false,job:message.job,signal:controller.signal,onProgress:text=>chrome.runtime.sendMessage({type:'archive-progress',job:message.job,text}).catch(()=>{})})
+      collectSnapshot(document,{loadHistory:false,job:message.job,locale:message.locale,signal:controller.signal,onProgress:text=>chrome.runtime.sendMessage({type:'archive-progress',job:message.job,text}).catch(()=>{})})
         .then(snapshot=>respond({ok:true,snapshot}),error=>respond({ok:false,error:error.message}));
       return true;
     }
     if(message.type==='archive-fetch-page-asset'){
+      const locale=resolveLocale({locale:message.locale,htmlLang:document.documentElement?.getAttribute('lang')});
       (async()=>{
         const url=new URL(message.url,document.baseURI);
-        if(url.origin!==document.location.origin&&!url.href.startsWith('blob:'))throw new Error('页面资源代理只允许当前站点或 blob 资源');
+        if(url.origin!==document.location.origin&&!url.href.startsWith('blob:'))throw new Error(t(locale,'collector.errorProxyOrigin'));
         const response=await fetch(url,{credentials:'same-origin'});if(!response.ok)throw new Error(`HTTP ${response.status}`);
-        const blob=await response.blob();if(blob.size>50*1024*1024)throw new Error('单项资源超过 50 MB');
+        const blob=await response.blob();if(blob.size>50*1024*1024)throw new Error(t(locale,'error.assetTooLarge'));
         const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
         const text=/css|text|javascript|json/.test(blob.type)?await blob.text():undefined;
         return {dataUrl,text};

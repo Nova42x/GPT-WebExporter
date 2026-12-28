@@ -4,6 +4,7 @@ import path from 'node:path';
 const root=path.resolve(import.meta.dirname,'..');
 const out=path.join(root,'dist');await fs.mkdir(out,{recursive:true});
 for(const name of ['manifest.json','background.js','export.html','export.css'])await fs.copyFile(path.join(root,'extension',name),path.join(out,name));
+await fs.cp(path.join(root,'extension','_locales'),path.join(out,'_locales'),{recursive:true});
 for(const name of ['README.md','README.en.md','DESIGN.md','DESIGN.en.md','LICENSE'])await fs.copyFile(path.join(root,name),path.join(out,name));
 await fs.mkdir(path.join(out,'docs/images'),{recursive:true});
 await fs.copyFile(path.join(root,'docs/images/interactive-demo.png'),path.join(out,'docs/images/interactive-demo.png'));
