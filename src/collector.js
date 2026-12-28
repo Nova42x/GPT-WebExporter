@@ -5,7 +5,14 @@ import {readTransportBridge} from './transport-bridge.js';
 import {displayedMessageRoots,restrictToCurrentMessages} from './capture-scope.js';
 import {captureControlState} from './control-state.js';
 
-const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+function wait(ms, ...signals) {
+  if(signals.some(s=>s?.aborted))return Promise.resolve();
+  return new Promise(resolve=>{
+    const done=()=>{clearTimeout(timer);for(const s of signals)s?.removeEventListener('abort',done);resolve();};
+    const timer=setTimeout(done,ms);
+    for(const s of signals)s?.addEventListener('abort',done,{once:true});
+  });
+}
 
 function messageRoots(document) {
   return displayedMessageRoots(document);
@@ -37,7 +44,7 @@ export function indexComponentsById(components) {
   return componentsById;
 }
 
-export async function collectSnapshot(document, {loadHistory=false,onProgress=()=>{},signal,job}={}) {
+export async function collectSnapshot(document, {loadHistory=false,onProgress=()=>{},signal,finishSignal,stepDelay,job}={}) {
   const initialPath=document.location?.pathname;
   const assertActive=()=>{if(signal?.aborted)throw new Error('导出已取消');if(document.location?.pathname!==initialPath)throw new Error('导出期间切换了对话，请在目标对话重新导出。');};
   const warnings=[];
@@ -75,28 +82,49 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   const scrollport=findScrollport((refreshed?messageRoots(document):initialRoots)[0],document);
   const originalTop=scrollport?.scrollTop;
   if(loadHistory&&scrollport&&!allLoaded){
+    const upDelay=stepDelay??220,downDelay=stepDelay??120;
+    let stoppedEarly=false,hitUpLimit=false,hitDownLimit=false;
     try {
       let stable=0;
       for(let step=0;step<100;step++){
-        assertActive();onProgress(`检查历史消息，已找到 ${cached.size} 条`);
+        assertActive();
+        if(finishSignal?.aborted){stoppedEarly=true;break;}
+        onProgress(`检查历史消息，已找到 ${cached.size} 条`,{phase:'history'});
         const count=cached.size,height=scrollport.scrollHeight;
         scrollport.scrollTop=Math.max(0,scrollport.scrollTop-Math.max(400,scrollport.clientHeight*.9));
-        await delay(220); remember();
+        await wait(upDelay,signal,finishSignal);
+        assertActive();remember();
+        if(finishSignal?.aborted){stoppedEarly=true;break;}
         if(scrollport.scrollTop===0&&count===cached.size&&height===scrollport.scrollHeight)stable++;else stable=0;
         if(stable>=5)break;
-        if(step===99)warnings.push('历史消息加载达到时间上限，请核对导出消息数。');
+        if(step===99)hitUpLimit=true;
       }
       // Forward pass also captures virtualized turns that unmount while scrolling up.
-      for(let step=0;step<150;step++){
-        assertActive();remember();
-        if(scrollport.scrollTop+scrollport.clientHeight>=scrollport.scrollHeight-3)break;
-        scrollport.scrollTop+=Math.max(400,scrollport.clientHeight*.85);await delay(120);
-        if(step===149)warnings.push('对话长度超过采集范围，请核对末尾消息。');
+      if(!stoppedEarly){
+        for(let step=0;step<150;step++){
+          assertActive();
+          if(finishSignal?.aborted){stoppedEarly=true;break;}
+          remember();
+          onProgress(`整理已加载历史消息，已找到 ${cached.size} 条`,{phase:'history'});
+          if(scrollport.scrollTop+scrollport.clientHeight>=scrollport.scrollHeight-3)break;
+          scrollport.scrollTop+=Math.max(400,scrollport.clientHeight*.85);
+          await wait(downDelay,signal,finishSignal);
+          assertActive();
+          if(finishSignal?.aborted){stoppedEarly=true;break;}
+          if(step===149)hitDownLimit=true;
+        }
       }
       remember();
     } finally {scrollport.scrollTop=originalTop;}
+    if(stoppedEarly){
+      warnings.push(`已提前停止历史消息加载，当前存档包含当时已加载的 ${cached.size} 条候选消息。`);
+    }else{
+      if(hitUpLimit)warnings.push('历史消息加载达到步数上限，请核对导出消息数。');
+      if(hitDownLimit)warnings.push('对话长度超过采集范围，请核对末尾消息。');
+      if(!hitUpLimit&&!hitDownLimit)warnings.push('已自动滚动加载历史消息。');
+    }
   }
-  assertActive();onProgress('提取原版交互源码和状态');
+  assertActive();onProgress('提取原版交互源码和状态',{phase:'extract'});
   let source=allLoaded||refreshed?initialSource:extractConversationData(document,currentId?{conversationId:currentId}:{});
   if(job&&document.defaultView){
     const observed=await readTransportBridge(document.defaultView,job);
@@ -184,16 +212,30 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   return snapshot;
 }
 
-if(typeof chrome!=='undefined'&&chrome.runtime?.onMessage&&globalThis.__chatgptOfflineCollectorProtocol!==2){
-  globalThis.__chatgptOfflineCollectorProtocol=2;
-  let controller;
-  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
-    if(sender.id!==chrome.runtime.id)return;
-    if(message.type==='archive-cancel'){controller?.abort();respond({ok:true});return;}
+export function createCollectorMessageHandler(document, runtime = typeof chrome!=='undefined'?chrome.runtime:undefined) {
+  let controller,finishController,activeJob;
+  return (message,sender,respond)=>{
+    if(runtime&&sender?.id!==runtime.id)return;
+    if(message.type==='archive-cancel'){
+      if(!message.job||message.job===activeJob)controller?.abort();
+      respond({ok:true});return;
+    }
+    if(message.type==='archive-finish-now'){
+      if(!message.job||message.job===activeJob)finishController?.abort();
+      respond({ok:true});return;
+    }
     if(message.type==='archive-collect-v2'){
       controller=new AbortController();
-      collectSnapshot(document,{loadHistory:false,job:message.job,signal:controller.signal,onProgress:text=>chrome.runtime.sendMessage({type:'archive-progress',job:message.job,text}).catch(()=>{})})
-        .then(snapshot=>respond({ok:true,snapshot}),error=>respond({ok:false,error:error.message}));
+      finishController=new AbortController();
+      activeJob=message.job;
+      collectSnapshot(document,{
+        loadHistory:Boolean(message.loadHistory),
+        job:message.job,
+        signal:controller.signal,
+        finishSignal:finishController.signal,
+        stepDelay:message.stepDelay,
+        onProgress:(text,meta={})=>runtime?.sendMessage?.({type:'archive-progress',job:message.job,text,...meta})?.catch?.(()=>{})
+      }).then(snapshot=>respond({ok:true,snapshot}),error=>respond({ok:false,error:error.message}));
       return true;
     }
     if(message.type==='archive-fetch-page-asset'){
@@ -207,5 +249,10 @@ if(typeof chrome!=='undefined'&&chrome.runtime?.onMessage&&globalThis.__chatgptO
         return {dataUrl,text};
       })().then(result=>respond({ok:true,...result}),error=>respond({ok:false,error:error.message}));return true;
     }
-  });
+  };
+}
+
+if(typeof chrome!=='undefined'&&chrome.runtime?.onMessage&&globalThis.__chatgptOfflineCollectorProtocol!==2){
+  globalThis.__chatgptOfflineCollectorProtocol=2;
+  chrome.runtime.onMessage.addListener(createCollectorMessageHandler(document,chrome.runtime));
 }
