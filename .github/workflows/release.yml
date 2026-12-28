@@ -107,11 +107,20 @@ jobs:
             echo "::error::Invalid release tag '$RELEASE_TAG'. Expected strict vX.Y.Z format."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" \
-            "release-dist/GPT-WebExporter-${RELEASE_TAG}.zip" \
-            "release-dist/GPT-WebExporter-${RELEASE_TAG}-source.zip" \
-            "release-dist/SHA256SUMS.txt" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "GPT-WebExporter ${RELEASE_TAG}" \
-            --notes "Release ${RELEASE_TAG} built and verified automatically. Verify downloads with \`sha256sum -c SHA256SUMS.txt\` or \`gh attestation verify\`." \
-            --verify-tag
+          assets=(
+            "release-dist/GPT-WebExporter-${RELEASE_TAG}.zip"
+            "release-dist/GPT-WebExporter-${RELEASE_TAG}-source.zip"
+            "release-dist/SHA256SUMS.txt"
+          )
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Release already created (e.g. from the web UI to provide notes):
+            # attach the verified assets instead of failing on re-run.
+            gh release upload "$RELEASE_TAG" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "GPT-WebExporter ${RELEASE_TAG}" \
+              --notes "Release ${RELEASE_TAG} built and verified automatically. Verify downloads with \`sha256sum -c SHA256SUMS.txt\` or \`gh attestation verify\`." \
+              --verify-tag
+          fi
