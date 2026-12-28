@@ -61,6 +61,14 @@ export function createRuntime(record={},templates={},options={}) {
     const confirmed=saved?.confirmed_answer_indices||[];
     const [index,setIndex]=useState(server?.current_index??(confirmed.length?Math.min(Math.max(...confirmed),questions.length-1):0));
     const [answers,setAnswers]=useState(()=>Object.fromEntries((server?.answers||[]).map(a=>[a.index,a.selected_values||[]]))),[reviewed,setReviewed]=useState(()=>Object.fromEntries(confirmed.map(i=>[i,true]))),[complete,setComplete]=useState(server?.phase==='results'),[hintOpen,setHintOpen]=useState(server?.hint_open||false);
+    const nativeTemplate=templates.quizTemplates?.[record.messageId];
+    const nativeSkeleton=React.useMemo(()=>{
+      if(!nativeTemplate)return null;
+      // Keep the actual native widget skeleton: header navigation, rich prompt,
+      // circular option markers, feedback column, rounded card and footer.
+      const doc=new DOMParser().parseFromString(cleanHTML(nativeTemplate,templates.resourceMap),'text/html');
+      return doc.body.firstElementChild;
+    },[nativeTemplate]);
     const q=questions[index];
     if(!q)return null;
     const choices=q.options||q.opts||[],selected=answers[index]||[],correct=q.correct_values||q.correctValues||(q.ans!=null?[String(q.ans)]:[]);
@@ -68,11 +76,8 @@ export function createRuntime(record={},templates={},options={}) {
     const isCorrect=selected.length===correct.length&&selected.every(x=>correct.includes(x));
     const select=value=>setAnswers(a=>({...a,[index]:(q.type||q.question_type)==='multi_select'?(selected.includes(value)?selected.filter(v=>v!==value):[...selected,value]):[value]}));
     const B=registry.box,R=registry.row,T=registry.text;
-    const nativeTemplate=templates.quizTemplates?.[record.messageId];
-    if(nativeTemplate) {
-      // Keep the actual native widget skeleton: header navigation, rich prompt,
-      // circular option markers, feedback column, rounded card and footer.
-      const doc=new DOMParser().parseFromString(cleanHTML(nativeTemplate,templates.resourceMap),'text/html'),card=doc.body.firstElementChild;
+    if(nativeSkeleton) {
+      const card=nativeSkeleton.cloneNode(true),doc=card.ownerDocument;
       const prompt=card.querySelector('[class*="MarkdownContent"]');if(prompt){const p=prompt.querySelector('p')||prompt;p.textContent=q.question||q.prompt||q.q||q.title;}
       for(const text of card.querySelectorAll('[data-d-component="text"]'))if(/^\d+\/\d+$/.test(text.textContent.trim()))text.textContent=`${index+1}/${questions.length}`;
       const groups=[...card.querySelectorAll('[role="group"]')].filter(n=>n.querySelector('[class*="MarkdownContent"]'));
