@@ -63,6 +63,124 @@ test('malformed or absent data yields warnings instead of running expressions', 
   assert.ok(result.warnings.some(warning => warning.includes('not executed')));
 });
 
+test('single-quoted chunks, JS-only escapes, line continuations and whitespace before ) decode accurately', () => {
+  const expectedText = 'A\v\0\'🚀\u{10ffff}<tag>cont-lf-cr-crlf-a';
+  const payload = JSON.stringify([
+    { _1: 2 }, 'messages', [3],
+    { _4: 5, _6: 7, _8: 9 }, 'id', 'm1', 'author', { _10: 11 }, 'content', { _12: 13 }, 'role', 'assistant', 'parts', [14],
+    expectedText,
+  ]) + '\n';
+  // Encode half as a double-quoted JS literal with JS-only escapes + line continuations
+  // (exercises JSON.parse fallback) and half as a single-quoted JS literal with escapes.
+  const mid = Math.floor(payload.length / 2);
+  const firstHalf = payload.slice(0, mid);
+  const secondHalf = payload.slice(mid);
+  const toJsLiteral = (str, quote) => {
+    let out = quote;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '\\') out += '\\\\';
+      else if (ch === quote) out += '\\' + quote;
+      else if (ch === '\n') out += '\\n';
+      else if (ch === '\r') out += '\\r';
+      else out += ch;
+    }
+    return out + quote;
+  };
+  // Inject JS-only escapes and line continuations into a dedicated single-quoted + double-quoted test
+  const escapeTable = [
+    { _1: 2 }, 'messages', [3],
+    { _4: 5, _6: 7, _8: 9 }, 'id', 'e1', 'author', { _10: 11 }, 'content', { _12: 13 }, 'role', 'assistant', 'parts', [14],
+    'PLACEHOLDER',
+  ];
+  const rawJson = JSON.stringify(escapeTable) + '\n';
+  const [before, after] = rawJson.split('PLACEHOLDER');
+  // Exercise JS-only escapes (\xNN, \uNNNN, \u{...}, \', unknown escape \a) and
+  // line continuations (\\\n, \\\r, \\\r\n) across both single- and double-quoted chunks.
+  const jsEscapedChunk1 = toJsLiteral(before, "'").slice(0, -1)
+    + "\\x41\\u003c\\u{1F680}\\u{10ffff}\\'\\a"
+    + '\\\n' + '\\\r' + '\\\r\n'
+    + "'";
+  const jsEscapedChunk2 = toJsLiteral(after, '"').slice(0, -1)
+    + '\\\n' + '\\\r\n'
+    + '"';
+  const script = [
+    `window.__reactRouterContext.streamController.enqueue(${jsEscapedChunk1}   \t\n );`,
+    `window.__reactRouterContext.streamController.enqueue(${jsEscapedChunk2} \n\t );`,
+  ].join('\n');
+  const result = extractConversationData(doc(script));
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].text, "A<🚀\u{10ffff}'a");
+
+  // Also verify double-quoted and single-quoted split of full payload with whitespace before ')'
+  const splitScript = [
+    `window.__reactRouterContext.streamController.enqueue(${toJsLiteral(firstHalf, '"')}  \n );`,
+    `window.__reactRouterContext.streamController.enqueue(${toJsLiteral(secondHalf, "'")}\t );`,
+  ].join('\n');
+  const splitResult = extractConversationData(doc(splitScript));
+  assert.deepEqual(splitResult.warnings, []);
+  assert.equal(splitResult.messages.length, 1);
+  assert.equal(splitResult.messages[0].text, expectedText);
+});
+
+test('JS-only control escapes (\\v, \\0) and double-quoted JS fallback are preserved without evaluation', () => {
+  // Double-quoted literal containing \x41 and \u{1F680} triggers JSON.parse fallback in readString;
+  // \v and \0 decode to U+000B and U+0000 (which JSON.parse inside decodeRouterStream rejects as control chars,
+  // proving readString accepted them without emitting the non-literal enqueue warning).
+  const script = `window.__reactRouterContext.streamController.enqueue("[\\x22\\v\\0\\u{1F680}\\x22]");`;
+  const result = extractConversationData(doc(script));
+  assert.ok(!result.warnings.some(warning => warning.includes('not executed')));
+  assert.ok(result.warnings.some(warning => warning.includes('Could not parse a hydration record')));
+});
+
+test('non-literal trailing expressions and invalid or unterminated string escapes are rejected safely', () => {
+  const badCalls = [
+    'window.__reactRouterContext.streamController.enqueue("a" + globalThis.__BAD__());',
+    'window.__reactRouterContext.streamController.enqueue("a", extra);',
+    'window.__reactRouterContext.streamController.enqueue("unterminated',
+    'window.__reactRouterContext.streamController.enqueue("trailing\\',
+    'window.__reactRouterContext.streamController.enqueue("\\xZZ");',
+    'window.__reactRouterContext.streamController.enqueue("\\x1");',
+    'window.__reactRouterContext.streamController.enqueue("\\u123");',
+    'window.__reactRouterContext.streamController.enqueue("\\u{110000}");',
+    'window.__reactRouterContext.streamController.enqueue("\\u{123");',
+  ];
+  for (const script of badCalls) {
+    const result = extractConversationData(doc(script));
+    assert.equal(result.messages.length, 0, `expected no messages for: ${script}`);
+    assert.ok(
+      result.warnings.some(warning => warning.includes('not executed')),
+      `expected non-literal warning for: ${script}`,
+    );
+  }
+  assert.equal(globalThis.__BAD__, undefined);
+});
+
+test('multi-chunk extraction produces identical output across chunk splits without quadratic blowup', () => {
+  const table = [{ _1: 2 }, 'messages', []];
+  const add = value => { const index = table.length; table.push(value); return index; };
+  const idKey = add('id'), authorKey = add('author'), roleKey = add('role'), contentKey = add('content'), partsKey = add('parts'), assistantRole = add('assistant');
+  const body = 'Escaped "quote" \\\\ slash \n line \t tab 香港 🚀. '.repeat(20);
+  for (let i = 0; i < 40; i++) {
+    const msg = add({});
+    table[msg][`_${idKey}`] = add(`msg-${i}`);
+    table[msg][`_${authorKey}`] = add({ [`_${roleKey}`]: assistantRole });
+    table[msg][`_${contentKey}`] = add({ [`_${partsKey}`]: add([add(`Turn ${i}: ${body}`)]) });
+    table[2].push(msg);
+  }
+  const payload = JSON.stringify(table) + '\n';
+  const single = extractConversationData(doc(enqueue(payload)));
+  const numChunks = 400;
+  const chunkSize = Math.ceil(payload.length / numChunks);
+  const chunks = [];
+  for (let i = 0; i < payload.length; i += chunkSize) chunks.push(enqueue(payload.slice(i, i + chunkSize)));
+  const multi = extractConversationData(doc(chunks.join('\n')));
+  assert.deepEqual(multi.warnings, []);
+  assert.deepEqual(multi.messages, single.messages);
+  assert.equal(multi.messages.length, 40);
+});
+
 test('page conversation identity wins over unrelated hydration collections; pagination is reported', () => {
   const message = (id, role) => ({ id, author: { role }, content: { parts: [id] } });
   const data = {

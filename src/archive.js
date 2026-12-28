@@ -1,4 +1,5 @@
 import {createCssUrlRegex, decodeDataUrlText, inlineSvgUses} from './svg-assets.js';
+import {createAccessibleDialog} from './accessible-dialog.js';
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const jsonForHtml = value => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
@@ -99,6 +100,22 @@ export async function inlineResources(snapshot, fetchAsset, report, progress = (
   return {css:css.join('\n'),resourceMap};
 }
 
+function packResourceMap(resourceMap) {
+  const assets = [];
+  const assetIds = new Map();
+  const resourceIndex = Object.create(null);
+  for (const [key, value] of Object.entries(resourceMap || {})) {
+    if (typeof value !== 'string') continue;
+    let id = assetIds.get(value);
+    if (id === undefined) {
+      id = assets.length;
+      assets.push(value);
+      assetIds.set(value, id);
+    }
+    resourceIndex[key] = id;
+  }
+  return {assets, resourceIndex};
+}
 const ARCHIVE_CSS = `
 html,body{margin:0;min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto;background:var(--color-background-execution-output,var(--color-token-main-surface-primary,#fcfcfc));color:var(--color-text,var(--color-text-primary,#0d0d0d));font-family:var(--font-sans-default,ui-sans-serif),system-ui,sans-serif}
 .archive-shell{max-width:var(--archive-width,800px);margin:0 auto;padding:24px 24px 80px}
@@ -106,8 +123,28 @@ html,body{margin:0;min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto
 .archive-header h1{font-size:22px;margin:0 0 8px}.archive-header p,.archive-report{font-size:13px;color:var(--color-text-secondary,#b4b4b4);line-height:1.7}
 .archive-message{margin:24px 0 40px;min-width:0}.archive-role{font-size:12px;opacity:.65;margin:0 0 12px}.archive-user{padding:0;background:none;max-width:100%;margin-left:auto}
 .archive-frame{display:block;border:0;width:100%;min-height:300px;color-scheme:normal;background:transparent;overflow:hidden}.archive-frame[hidden]{display:none}.archive-message img{max-width:100%;height:auto}
+.archive-image-trigger{display:inline-block;padding:0;border:0;background:transparent;color:inherit;max-width:100%;cursor:zoom-in;line-height:0;border-radius:4px}.archive-image-trigger:focus-visible{outline:2px solid var(--color-text,var(--color-text-primary,#0d0d0d));outline-offset:2px}
 .archive-report{border-top:1px solid var(--color-border,#444);padding-top:16px}.archive-static-warning{font-size:12px;color:#d99b30;margin-bottom:10px}
 .archive-toolbar{display:flex;gap:8px;margin-top:12px}.archive-toolbar button{background:transparent;color:inherit;border:1px solid var(--color-border,#666);border-radius:8px;padding:5px 10px;cursor:pointer}
+.archive-dialog{--archive-dialog-bg:var(--color-background-execution-output,var(--color-token-main-surface-primary,#fcfcfc));--archive-dialog-fg:var(--color-text,var(--color-text-primary,#0d0d0d));--archive-dialog-muted:var(--color-text-secondary,#555);--archive-dialog-border:var(--color-border,#d4d4d4);--archive-dialog-surface:var(--color-token-main-surface-secondary,#f4f4f4);--archive-dialog-btn-hover:rgba(0,0,0,.06);box-sizing:border-box;width:min(560px,90vw);max-width:94vw;max-height:94vh;padding:20px;border-radius:12px;border:1px solid var(--archive-dialog-border);background:var(--archive-dialog-bg);color:var(--archive-dialog-fg);font-family:inherit;box-shadow:0 16px 48px rgba(0,0,0,.28)}
+[data-theme="dark"] .archive-dialog,.dark .archive-dialog{--archive-dialog-bg:var(--color-background-execution-output,var(--color-token-main-surface-primary,#212121));--archive-dialog-fg:var(--color-text,var(--color-text-primary,#ececec));--archive-dialog-muted:var(--color-text-secondary,#b4b4b4);--archive-dialog-border:var(--color-border,#444);--archive-dialog-surface:var(--color-token-main-surface-secondary,#2f2f2f);--archive-dialog-btn-hover:rgba(255,255,255,.08);color-scheme:dark}
+.archive-dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}
+[data-theme="dark"] .archive-dialog::backdrop,.dark .archive-dialog::backdrop{background:rgba(0,0,0,.72)}
+.archive-dialog p{margin:0 0 12px;font-size:14px;line-height:1.5;color:var(--archive-dialog-fg)}
+.archive-dialog textarea{box-sizing:border-box;width:100%;min-height:180px;padding:10px 12px;border-radius:8px;border:1px solid var(--archive-dialog-border);background:var(--archive-dialog-surface);color:var(--archive-dialog-fg);font-family:inherit;font-size:14px;line-height:1.6;resize:vertical}
+.archive-dialog textarea:focus{outline:2px solid var(--archive-dialog-border);outline-offset:1px}
+.archive-dialog-status{margin:8px 0 0;font-size:13px;line-height:1.4;color:var(--archive-dialog-muted)}
+.archive-dialog-status:empty{display:none}
+.archive-dialog-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+.archive-dialog button,.archive-dialog a{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 14px;border-radius:8px;border:1px solid var(--archive-dialog-border);background:var(--archive-dialog-surface);color:var(--archive-dialog-fg);font-family:inherit;font-size:13px;line-height:1.4;text-decoration:none;cursor:pointer}
+.archive-dialog button:hover,.archive-dialog a:hover{background:var(--archive-dialog-btn-hover)}
+.archive-dialog button[data-primary]{background:var(--archive-dialog-fg);color:var(--archive-dialog-bg);border-color:var(--archive-dialog-fg)}
+.archive-dialog button[data-primary]:hover{opacity:.88}
+.archive-dialog-actions .archive-dialog-close{margin-left:auto}
+.archive-dialog--lightbox{width:fit-content;padding:16px}
+.archive-dialog--lightbox img{display:block;margin:0 auto;max-width:88vw;max-height:76vh;object-fit:contain;border-radius:6px}
+.archive-dialog--lightbox .archive-dialog-actions{justify-content:center;margin-top:12px}
+.archive-dialog--lightbox .archive-dialog-close{margin-left:0}
 @media(max-width:600px){.archive-shell{padding:16px 12px 48px}.archive-user{max-width:95%}}@media print{.archive-toolbar{display:none}}
 `;
 
@@ -140,21 +177,35 @@ function frameBootstrap() {
   send('ready');
 }
 
-function archiveBootstrap() {
+function archiveBootstrap(createAccessibleDialog) {
   const data = JSON.parse(document.getElementById('archive-data').textContent);
+  const components = Array.isArray(data.components) ? data.components : [];
+  const css = typeof data.css === 'string' ? data.css : (document.getElementById('archive-page-css')?.textContent || '');
+  const resourceMap = data.resourceMap || (Array.isArray(data.assets) && data.resourceIndex
+    ? Object.fromEntries(Object.entries(data.resourceIndex).map(([key, index]) => [key, data.assets[index] ?? '']))
+    : {});
   const frames = Array.from(document.querySelectorAll('.archive-frame'));
   const citationURLs=record=>{
     const urls=new Set(),queue=[record.appData,record.contentReferences];
     while(queue.length){const value=queue.pop();if(!value||typeof value!=='object')continue;for(const [key,child]of Object.entries(value)){if(['url','href','source_url','sourceUrl'].includes(key)&&typeof child==='string'&&/^https?:\/\//i.test(child))urls.add(child);else if(child&&typeof child==='object')queue.push(child);}}
     return urls;
   };
-  const allowedLinks=data.components.map(item=>citationURLs(item.record));
+  const allowedLinks=components.map(item=>citationURLs(item.record));
+  const sourceUrl=typeof data.sourceUrl==='string'&&/^https?:\/\//i.test(data.sourceUrl.trim())?data.sourceUrl.trim():'';
+  const enableBackdropClose=dialog=>{
+    dialog.addEventListener('click',event=>{
+      if(event.target!==dialog)return;
+      const rect=dialog.getBoundingClientRect();
+      const inside=rect.width>0&&rect.height>0&&event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom;
+      if(!inside)dialog.close();
+    });
+  };
   window.addEventListener('message', event => {
     const index = frames.findIndex(f => f.contentWindow === event.source);
     if (index < 0 || event.data?.archive !== true) return;
-    const frame = frames[index], item = data.components[index];
+    const frame = frames[index], item = components[index];
     if (event.data.type === 'ready') {
-      event.source.postMessage({type:'archive-init',record:item.record,runtime:data.runtime,css:data.css,templates:data.templates,htmlAttrs:data.htmlAttrs,resourceMap:data.resourceMap}, '*');
+      event.source.postMessage({type:'archive-init',record:item.record,runtime:data.runtime,css,templates:data.templates,htmlAttrs:data.htmlAttrs,resourceMap}, '*');
     } else if (event.data.type === 'height' && Number.isFinite(event.data.height)) {
       frame.style.height = Math.min(1000000,Math.max(100,event.data.height))+'px';
     } else if (event.data.type === 'mounted') {
@@ -168,19 +219,60 @@ function archiveBootstrap() {
     } else if(event.data.type==='open-link'&&allowedLinks[index].has(event.data.url)){
       window.open(event.data.url,'_blank','noopener,noreferrer');
     } else if(event.data.type==='followup'){
-      const dialog=document.createElement('dialog');dialog.style.cssText='width:min(560px,90vw);padding:20px;border-radius:12px;border:1px solid #888';
-      const explanation=document.createElement('p');explanation.textContent='已保留原始提问，可复制后返回原对话继续。';
-      const prompt=document.createElement('textarea');prompt.value=String(event.data.prompt||'');prompt.style.cssText='box-sizing:border-box;width:100%;min-height:180px';
-      const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(explanation,prompt,close);document.body.append(dialog);dialog.showModal();
+      const status=document.createElement('p');status.className='archive-dialog-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+      const actions=document.createElement('div');actions.className='archive-dialog-actions';
+      const copy=document.createElement('button');copy.type='button';copy.setAttribute('data-primary','');copy.textContent='复制提问';
+      const modal=createAccessibleDialog({
+        doc:document,
+        title:'原始后续提问',
+        description:'已保留原始提问，可复制后返回原对话继续。',
+        field:{label:'后续提问内容',value:String(event.data.prompt||'')},
+        content:[status,actions],
+        closeLabel:'关闭',
+        removeOnClose:true,
+      });
+      modal.dialog.className='archive-dialog';
+      modal.closeButton.className='archive-dialog-close';modal.closeButton.removeAttribute('style');
+      let statusTimer;
+      const showStatus=text=>{status.textContent=text;clearTimeout(statusTimer);statusTimer=setTimeout(()=>{status.textContent='';},3000);};
+      copy.onclick=async()=>{
+        const prompt=modal.fieldEl;const text=prompt.value;let copied=false;
+        try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);copied=true;}}catch{}
+        if(!copied){prompt.focus();prompt.select();try{copied=!!document.execCommand?.('copy');}catch{}}
+        if(copied){showStatus('已复制');}else{prompt.focus();prompt.select();showStatus('复制失败，请按 Ctrl+C / Cmd+C 手动复制');}
+      };
+      actions.append(copy);
+      if(sourceUrl){
+        const open=document.createElement('a');open.href=sourceUrl;open.target='_blank';open.rel='noopener noreferrer';open.textContent='打开原对话';
+        actions.append(open);
+      }
+      actions.append(modal.closeButton);
+      enableBackdropClose(modal.dialog);
+      modal.dialog.addEventListener('close',()=>clearTimeout(statusTimer));
+      modal.open();
     }
   });
   document.getElementById('archive-print')?.addEventListener('click',()=>window.print());
   document.addEventListener('click',event=>{
-    const image=event.target.closest?.('.archive-message img');
-    if(!image?.src?.startsWith('data:'))return;
-    const dialog=document.createElement('dialog');dialog.style.cssText='max-width:94vw;max-height:94vh;padding:16px;border:1px solid #888;border-radius:12px';
-    const full=document.createElement('img');full.src=image.src;full.alt=image.alt;full.style.cssText='display:block;max-width:88vw;max-height:82vh;object-fit:contain';
-    const close=document.createElement('button');close.textContent='关闭';close.style.cssText='display:block;margin:12px auto 0';close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.append(full,close);document.body.append(dialog);dialog.showModal();
+    const trigger=event.target.closest?.('.archive-message button.archive-image-trigger');
+    const image=trigger?.querySelector('img')||event.target.closest?.('.archive-message img');
+    if(!/^data:/i.test(image?.src||''))return;
+    const title=(image.alt||'').trim()||'图片预览';
+    const full=document.createElement('img');full.src=image.src;full.alt=image.alt||title;
+    const actions=document.createElement('div');actions.className='archive-dialog-actions';
+    const modal=createAccessibleDialog({
+      doc:document,
+      title,
+      content:[full,actions],
+      closeLabel:'关闭',
+      removeOnClose:true,
+    });
+    modal.dialog.className='archive-dialog archive-dialog--lightbox';
+    modal.heading.style.maxHeight='3em';modal.heading.style.overflow='hidden';
+    modal.closeButton.className='archive-dialog-close';modal.closeButton.removeAttribute('style');
+    actions.append(modal.closeButton);
+    enableBackdropClose(modal.dialog);
+    modal.open();
   });
   document.getElementById('archive-theme')?.addEventListener('click',()=>{
     const theme=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
@@ -188,10 +280,12 @@ function archiveBootstrap() {
     // Original CSS variables can be tied to original theme classes; mirror them in frames.
     frames.forEach(f=>f.contentWindow?.postMessage({type:'archive-theme',theme},'*'));
   });
-  const bootstrap=data.frameBootstrap;
-  const csp="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'";
-  const srcdoc='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"></head><body><div id="root"></div><script>'+bootstrap+'<\/script></body></html>';
-  frames.forEach(frame=>{frame.srcdoc=srcdoc;});
+  if (frames.length && data.frameBootstrap) {
+    const bootstrap=data.frameBootstrap;
+    const csp="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+    const srcdoc='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"></head><body><div id="root"></div><script>'+bootstrap+'<\/script></body></html>';
+    frames.forEach(frame=>{frame.srcdoc=srcdoc;});
+  }
 }
 
 export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgress = () => {}}) {
@@ -199,7 +293,7 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
   const {css,resourceMap} = await inlineResources(snapshot,fetchAsset,report,onProgress);
   const components=[];
   const spriteCache=new Map();
-  const rewriteHtml = html => {
+  const rewriteHtml = (html, {wrapImages = false} = {}) => {
     const document = snapshot.document;
     if (!document) throw new Error('打包器需要 DOM document 以清理静态快照');
     const template=document.createElement('template');template.innerHTML=sanitizeHtml(document,html);
@@ -211,12 +305,24 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
       }
       e.removeAttribute('srcset');e.removeAttribute('loading');
     });
+    if (wrapImages) {
+      for (const img of [...template.content.querySelectorAll('img')]) {
+        const src = img.getAttribute('src') || '';
+        if (!/^data:/i.test(src) || img.closest('a,button')) continue;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'archive-image-trigger';
+        if (!(img.getAttribute('alt') || '').trim()) button.setAttribute('aria-label', '查看大图');
+        img.before(button);
+        button.append(img);
+      }
+    }
     const flattened=inlineSvgUses(document,template.innerHTML,resourceMap,snapshot.url,spriteCache);
     report.warnings.push(...flattened.warnings);
     return flattened.html;
   };
   const messages=snapshot.messages.map(message=>{
-    const fallback=rewriteHtml(message.html);
+    const fallback=rewriteHtml(message.html,{wrapImages:true});
     const role=message.role==='user'?'你':'ChatGPT';
     const record=message.component;
     if(record?.code && runtimeSource){
@@ -227,12 +333,19 @@ export async function buildArchive(snapshot, {runtimeSource, fetchAsset, onProgr
     return `<section class="archive-message ${message.role==='user'?'archive-user':''}" data-message-id="${escapeHtml(message.id)}"><p class="archive-role">${role}</p>${fallback}</section>`;
   }).join('\n');
   if(!report.interactive)report.warnings.push('未发现可恢复的 DIL 源码；已保存原版静态内容。');
-  const templates={...(snapshot.templates||{})};
-  for(const key of ['widgetHtml','codeBlocks','math','quizTemplates']){
-    if(templates[key])templates[key]=Object.fromEntries(Object.entries(templates[key]).map(([id,html])=>[id,rewriteHtml(html)]));
+  const sourceUrl=typeof snapshot.url==='string'&&/^https?:\/\//i.test(snapshot.url.trim())?snapshot.url.trim():'';
+  let data;
+  if(components.length){
+    const templates={...(snapshot.templates||{})};
+    for(const key of ['widgetHtml','codeBlocks','math','quizTemplates']){
+      if(templates[key])templates[key]=Object.fromEntries(Object.entries(templates[key]).map(([id,html])=>[id,rewriteHtml(html)]));
+    }
+    const {assets,resourceIndex}=packResourceMap(resourceMap);
+    data={runtime:runtimeSource,assets,resourceIndex,templates,htmlAttrs:snapshot.htmlAttrs||{},...(sourceUrl?{sourceUrl}:{}),components,frameBootstrap:`(${frameBootstrap.toString()})();`};
+  }else{
+    data={components:[]};
   }
-  const data={runtime:runtimeSource,css,resourceMap,templates,htmlAttrs:snapshot.htmlAttrs||{},components,frameBootstrap:`(${frameBootstrap.toString()})();`};
   const attrs=Object.entries(snapshot.htmlAttrs||{}).filter(([key])=>['class','lang','dir','data-theme','style'].includes(key)).map(([key,value])=>`${key}="${escapeHtml(value)}"`).join(' ');
-  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style>${css.replace(/<\/style/gi,'<\\/style')}\n${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>离线存档 · ${report.messages} 条消息 · ${report.interactive} 个交互回答</p><p><a href="${escapeHtml(snapshot.url)}" target="_blank" rel="noopener noreferrer">打开原对话</a></p><div class="archive-toolbar"><button id="archive-print">打印</button></div></header>${messages}<details class="archive-report"><summary>导出报告${report.warnings.length?`（${report.warnings.length} 项提示）`:''}</summary><p>保存资源 ${report.assets.saved} 项，失败 ${report.assets.failed} 项。当前选中对话分支；未生成的后续回复不在存档内。</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})();</script></body></html>`;
+  const html=`<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${escapeHtml(snapshot.title)}</title><style id="archive-page-css">${css.replace(/<\/style/gi,'<\\/style')}</style><style>${ARCHIVE_CSS}</style></head><body><main class="archive-shell" style="--archive-width:${Number(snapshot.width)||800}px"><header class="archive-header"><h1>${escapeHtml(snapshot.title)}</h1><p>离线存档 · ${report.messages} 条消息 · ${report.interactive} 个交互回答</p>${sourceUrl?`<p><a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">打开原对话</a></p>`:""}<div class="archive-toolbar"><button id="archive-print">打印</button></div></header>${messages}<details class="archive-report"><summary>导出报告${report.warnings.length?`（${report.warnings.length} 项提示）`:''}</summary><p>保存资源 ${report.assets.saved} 项，失败 ${report.assets.failed} 项。当前选中对话分支；未生成的后续回复不在存档内。</p><ul>${report.warnings.map(w=>`<li>${escapeHtml(w)}</li>`).join('')}</ul></details></main><script id="archive-report" type="application/json">${jsonForHtml(report)}</script><script id="archive-data" type="application/json">${jsonForHtml(data)}</script><script>(${archiveBootstrap.toString()})(${createAccessibleDialog.toString()});</script></body></html>`;
   return {html,report};
 }
