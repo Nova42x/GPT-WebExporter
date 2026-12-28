@@ -61,10 +61,10 @@ test('follow-up buttons expose the complete original prompt locally and citation
  const actions=[],{root,app}=await mount(records[4],{onAction:a=>actions.push(a)});
  await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(actions.length,1);assert.ok(actions[0].prompt.includes('两阶段提交'));
  assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[0].prompt);
- const cite=root.querySelector('[data-offline-citation]');await click(cite);assert.ok(cite.querySelector('a[href^="https://dev.mysql.com/"]'));await act(async()=>app.unmount());
+ const cite=root.querySelector('[data-offline-citation]');await click(cite.querySelector('button'));assert.ok(cite.querySelector('a[href^="https://dev.mysql.com/"]'));await act(async()=>app.unmount());
 });
 test('a handled open-link action reaches the parent callback and follow-ups remain local',{skip:!available},async()=>{
- const actions=[],{root,app}=await mount(records[4],{onAction:a=>{actions.push(a);return a.type==='open-link';}});const cite=root.querySelector('[data-offline-citation]');await click(cite);await click(cite.querySelector('a'));assert.equal(actions[0].type,'open-link');assert.ok(actions[0].url.startsWith('https://dev.mysql.com/'));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt'),null);await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[1].prompt);await act(async()=>app.unmount());
+ const actions=[],{root,app}=await mount(records[4],{onAction:a=>{actions.push(a);return a.type==='open-link';}});const cite=root.querySelector('[data-offline-citation]');await click(cite.querySelector('button'));await click(cite.querySelector('a'));assert.equal(actions[0].type,'open-link');assert.ok(actions[0].url.startsWith('https://dev.mysql.com/'));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt'),null);await click([...root.querySelectorAll('button')].find(b=>b.textContent.includes('继续第六阶段')));assert.equal(root.ownerDocument.querySelector('#offline-followup-prompt textarea').value,actions[1].prompt);await act(async()=>app.unmount());
 });
 test('React render failure calls onError and never reports onReady',async()=>{
  const errors=[],ready=[];const root=setup(),previous=console.error;console.error=()=>{};try{await act(async()=>mountArchivedComponent(root,{code:'DIL.render(__dil.jsx(()=>{throw new Error("broken fixture")}));'}, {},{onError:e=>errors.push(e),onReady:r=>ready.push(r)}));}finally{console.error=previous;}assert.equal(errors.length,1);assert.equal(ready.length,0);assert.ok(root.querySelector('[data-offline-runtime-error]'));
@@ -86,7 +86,56 @@ test('SQL copy falls back to selected textarea and local copy command when clipb
 });
 test('citation popover does not emit executable or local-file URLs',async()=>{
  const {root,app}=await mount({code:'DIL.render(__dil.jsx(Cite,{__resolutionId:"cite"}));',appData:{opGenui:{componentResults:{cite:{state:{items:[{url:'javascript:alert(1)',source_label:'source',title:'bad'},{url:'file:///C:/private',title:'local'},{url:'https://example.com/source',title:'valid'}]}}}}}});
- await click(root.querySelector('[data-offline-citation]'));assert.deepEqual([...root.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')),['https://example.com/source']);await act(async()=>app.unmount());
+ await click(root.querySelector('[data-offline-citation] button'));assert.deepEqual([...root.querySelectorAll('a[href]')].map(a=>a.getAttribute('href')),['https://example.com/source']);await act(async()=>app.unmount());
+});
+test('citation popover uses native button trigger with sibling dialog, closes on Escape with focus return and outside pointerdown',async()=>{
+ const {root,app}=await mount({code:'DIL.render(__dil.jsx(Cite,{__resolutionId:"cite"}));',appData:{opGenui:{componentResults:{cite:{state:{items:[{url:'https://example.com/docs',source_label:'Docs',title:'Reference Docs'}]}}}}}});
+ const wrapper=root.querySelector('[data-offline-citation]');
+ const trigger=wrapper.querySelector('button[type="button"]');
+ assert.ok(trigger,'expected native button trigger');
+ assert.equal(trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null);
+ await click(trigger);
+ const dialog=wrapper.querySelector('[role="dialog"]');
+ assert.ok(dialog,'expected sibling dialog');
+ assert.equal(trigger.getAttribute('aria-expanded'),'true');
+ assert.equal(trigger.contains(dialog),false,'dialog must be a sibling rather than descendant of button');
+ const link=dialog.querySelector('a[href="https://example.com/docs"]');
+ assert.ok(link);
+ assert.equal(trigger.contains(link),false);
+ link.focus();
+ await act(async()=>{root.ownerDocument.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));});
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null);
+ assert.equal(trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(root.ownerDocument.activeElement,trigger);
+ await click(trigger);
+ assert.ok(wrapper.querySelector('[role="dialog"]'));
+ await act(async()=>{wrapper.querySelector('[role="dialog"]').dispatchEvent(new root.ownerDocument.defaultView.Event('pointerdown',{bubbles:true}));});
+ assert.ok(wrapper.querySelector('[role="dialog"]'),'pointerdown inside popover should not close it');
+ await act(async()=>{root.ownerDocument.body.dispatchEvent(new root.ownerDocument.defaultView.Event('pointerdown',{bubbles:true}));});
+ assert.equal(wrapper.querySelector('[role="dialog"]'),null,'outside pointerdown should close popover');
+ await act(async()=>app.unmount());
+});
+test('native LearningQuiz toggles option on Enter and Space when event target is a descendant node',async()=>{
+ const nativeQuizHtml='<div data-d-has-border=""><div class="MarkdownContent"><p>Placeholder</p></div><div><div><div role="group"><span data-d-component="text">A</span><div class="MarkdownContent"><p>Option</p></div></div></div></div><button type="button" aria-label="复制测验"></button><button type="button">检查答案</button></div>';
+ const record={
+  messageId:'quiz-msg',
+  code:'DIL.render(__dil.jsx(LearningQuiz,{__resolutionId:"q1"}));',
+  appData:{opGenui:{componentResults:{q1:{state:{questions:[{question:'Pick one',type:'multi_select',options:[{value:'A',label:'First'},{value:'B',label:'Second'}],correct_values:['A']}]}}}}}
+ };
+ const root=setup();
+ let app;
+ await act(async()=>{app=mountArchivedComponent(root,record,{quizTemplates:{'quiz-msg':nativeQuizHtml}});});
+ const firstOption=root.querySelector('[data-quiz-value="A"]');
+ const firstChildP=firstOption.querySelector('p');
+ assert.ok(firstChildP);
+ assert.equal(firstOption.getAttribute('aria-pressed'),'false');
+ await act(async()=>{firstChildP.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));});
+ assert.equal(root.querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'true');
+ const secondChildP=root.querySelector('[data-quiz-value="B"] p');
+ await act(async()=>{secondChildP.dispatchEvent(new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:' ',bubbles:true}));});
+ assert.equal(root.querySelector('[data-quiz-value="B"]').getAttribute('aria-pressed'),'true');
+ await act(async()=>app.unmount());
 });
 test('saved keyed view state initializes actual interactive controls',async()=>{
  const {root,app}=await mount({constants:{},viewState:{demo:5},code:'DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState(1,{key:"demo"});return __dil.jsx("button",{onClick:()=>s(v+1)},v)}));'});
@@ -118,6 +167,298 @@ test('real MySQL radio and grid layout attributes match the original page across
   items.forEach((item,i)=>{assert.equal(item.getAttribute('data-d-variant'),originalItems[i].getAttribute('data-d-variant'),`${record.messageId} item ${i} children ${item.children.length}/${originalItems[i].children.length}: ${item.textContent.slice(0,80)}`);assert.equal(item.style.gap,originalItems[i].style.gap);});
   await act(async()=>app.unmount());
  }
+});
+
+test('fallback follow-up modal in runtime exposes accessible dialog and labeled textarea',async()=>{
+ const code='DIL.render(__dil.jsx("button",{onClick:()=>GenUI.issueNewTurn("继续解释两阶段提交")}, "继续提问"));';
+ const {root,app}=await mount({code});
+ const trigger=root.querySelector('button');
+ trigger.focus();
+ await click(trigger);
+ const dialog=root.ownerDocument.getElementById('offline-followup-prompt');
+ assert.ok(dialog,'expected #offline-followup-prompt dialog');
+ assert.equal(dialog.hasAttribute('open'),true);
+ assert.equal(dialog.hasAttribute('aria-label'),false);
+ const headingId=dialog.getAttribute('aria-labelledby');
+ const descId=dialog.getAttribute('aria-describedby');
+ assert.ok(headingId&&descId);
+ assert.ok(root.ownerDocument.getElementById(headingId)?.textContent.trim());
+ assert.ok(root.ownerDocument.getElementById(descId)?.textContent.includes('已保留原始提问'));
+ const textarea=dialog.querySelector('textarea');
+ assert.equal(textarea.value,'继续解释两阶段提交');
+ const label=dialog.querySelector(`label[for="${textarea.id}"]`);
+ assert.ok(label&&label.textContent.trim());
+ assert.equal(textarea.getAttribute('aria-describedby'),descId);
+ const closeBtn=dialog.querySelector('button[type="button"]');
+ assert.equal(closeBtn.textContent,'关闭');
+ closeBtn.click();
+ assert.equal(dialog.hasAttribute('open'),false);
+ assert.equal(root.ownerDocument.activeElement,trigger);
+ await act(async()=>app.unmount());
+});
+
+test('segmented-control forwards aria-label, aria-labelledby, and aria-describedby with fallback only when unlabeled',async()=>{
+ const code='DIL.render(__dil.jsx("box",null,'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"],"aria-label":"指标切换","aria-describedby":"metric-help"}),'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"],"aria-labelledby":"group-title","aria-label":"ignored-when-labelledby"}),'+
+   '__dil.jsx("segmented-control",{value:"a",options:["a","b"]})'+
+ '));';
+ const {root,app}=await mount({code});
+ const groups=root.querySelectorAll('[data-d-component="segmented-control"] [role="radiogroup"]');
+ assert.equal(groups.length,3);
+ assert.equal(groups[0].getAttribute('aria-label'),'指标切换');
+ assert.equal(groups[0].getAttribute('aria-describedby'),'metric-help');
+ assert.equal(groups[0].hasAttribute('aria-labelledby'),false);
+ assert.equal(groups[1].getAttribute('aria-labelledby'),'group-title');
+ assert.equal(groups[1].hasAttribute('aria-label'),false);
+ assert.equal(groups[2].getAttribute('aria-label'),'Options');
+ assert.equal(groups[2].hasAttribute('aria-labelledby'),false);
+ await act(async()=>app.unmount());
+});
+
+test('segmented-control uses roving tabindex, skips disabled options, moves focus on arrow keys, and injects target-size/focus styles',async()=>{
+ const code='DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState("a",{key:"seg"});return __dil.jsx("segmented-control",{value:v,onChange:s,options:[{value:"a",label:"One"},{value:"b",label:"Two",disabled:true},{value:"c",label:"Three"}]});}));';
+ const {root,app}=await mount({code});
+ const buttons=[...root.querySelectorAll('[data-d-component="segmented-control"] [role="radio"]')];
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[0,-1,-1]);
+ const style=root.querySelector('[data-d-component="segmented-control"] style[data-offline-radio-style]');
+ assert.ok(style&&style.textContent.includes('min-width:24px')&&style.textContent.includes('min-height:32px')&&style.textContent.includes(':focus-visible'));
+ buttons[0].focus();
+ let event;
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true});buttons[0].dispatchEvent(event);});
+ assert.equal(event.defaultPrevented,true);
+ assert.equal(app.getState().seg,'c');
+ assert.equal(buttons[2].getAttribute('aria-checked'),'true');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,-1,0]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});buttons[2].dispatchEvent(event);});
+ assert.equal(app.getState().seg,'a');
+ assert.equal(root.ownerDocument.activeElement,buttons[0]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[0,-1,-1]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true});buttons[0].dispatchEvent(event);});
+ assert.equal(app.getState().seg,'c');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ await act(async()=>app.unmount());
+});
+
+test('radio-group omits container tabIndex and outline:none, falls back to first enabled option when unselected, and navigates with arrows',async()=>{
+ const code='DIL.render(__dil.jsx(()=>{const [v,s]=DIL.useState("",{key:"choice"});return __dil.jsx("radio-group",{value:v,onChange:s},__dil.jsx("radio",{value:"a",disabled:true},"A"),__dil.jsx("radio",{value:"b"},"B"),__dil.jsx("radio",{value:"c"},"C"));}));';
+ const {root,app}=await mount({code});
+ const group=root.querySelector('[data-d-component="radio-group"]');
+ assert.equal(group.hasAttribute('tabindex'),false);
+ assert.equal(group.style.outline,'');
+ const style=group.querySelector('style[data-offline-radio-style]');
+ assert.ok(style&&style.textContent.includes('min-width:24px')&&style.textContent.includes('min-height:24px')&&style.textContent.includes(':focus-visible'));
+ const buttons=[...group.querySelectorAll('[role="radio"]')];
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,0,-1]);
+ buttons[1].focus();
+ let event;
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true});buttons[1].dispatchEvent(event);});
+ assert.equal(event.defaultPrevented,true);
+ assert.equal(app.getState().choice,'c');
+ assert.equal(buttons[2].getAttribute('aria-checked'),'true');
+ assert.equal(root.ownerDocument.activeElement,buttons[2]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,-1,0]);
+ await act(async()=>{event=new root.ownerDocument.defaultView.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true});buttons[2].dispatchEvent(event);});
+ assert.equal(app.getState().choice,'b');
+ assert.equal(root.ownerDocument.activeElement,buttons[1]);
+ assert.deepEqual(buttons.map(b=>b.tabIndex),[-1,0,-1]);
+ await act(async()=>app.unmount());
+});
+
+test('unselected segmented-control assigns tabIndex 0 to first enabled option and handles all-disabled groups',async()=>{
+ const code='DIL.render(__dil.jsx("box",null,__dil.jsx("segmented-control",{value:"",options:[{value:"x",label:"X",disabled:true},{value:"y",label:"Y"},{value:"z",label:"Z"}]}),__dil.jsx("segmented-control",{value:"x",disabled:true,options:["x","y"]})));';
+ const {root,app}=await mount({code});
+ const groups=root.querySelectorAll('[data-d-component="segmented-control"]');
+ assert.deepEqual([...groups[0].querySelectorAll('[role="radio"]')].map(b=>b.tabIndex),[-1,0,-1]);
+ assert.deepEqual([...groups[1].querySelectorAll('[role="radio"]')].map(b=>b.tabIndex),[-1,-1]);
+ await act(async()=>app.unmount());
+});
+
+test('LearningQuiz native template branch scores, renders feedback paragraphs, advances, and resets without external fixtures',async()=>{
+ const nativeHtml=`<div data-d-has-border="true">
+  <header>
+   <button aria-label="上一题">Prev</button>
+   <span data-d-component="text">1/2</span>
+   <button aria-label="下一题">Next</button>
+   <button aria-label="提示">Hint</button>
+   <button aria-label="复制测验">Copy</button>
+   <button aria-label="分享">Share</button>
+  </header>
+  <div><div class="MarkdownContent"><p>Prompt</p></div></div>
+  <div class="options">
+   <div class="option-wrapper">
+    <div role="group">
+     <div class="circle"><span data-d-component="text">A</span></div>
+     <div class="option-body"><div class="MarkdownContent"><p>Choice</p></div></div>
+    </div>
+   </div>
+  </div>
+  <footer><button><span>检查答案</span></button></footer>
+ </div>`;
+ const record={
+  messageId:'synthetic-native-quiz',
+  code:'DIL.render(__dil.jsx(LearningQuiz,{__resolutionId:"quiz-1",title:"SQL Quiz"}));',
+  appData:{opGenui:{componentResults:{'quiz-1':{state:{questions:[
+   {
+    question:'Which clause filters rows?',
+    hint:'Think before GROUP BY',
+    correct_values:['B'],
+    options:[
+     {value:'A',label:'ORDER BY',feedback:'ORDER BY sorts output rows.'},
+     {value:'B',label:'WHERE',feedback:'WHERE filters rows before grouping.'},
+     {value:'C',label:'LIMIT',feedback:'LIMIT caps result count.'},
+    ],
+   },
+   {
+    question:'Select all DDL statements',
+    question_type:'multi_select',
+    correctValues:['X','Y'],
+    options:[
+     {value:'X',label:'CREATE',feedback:'CREATE defines schema objects.'},
+     {value:'Y',label:'ALTER',feedback:'ALTER modifies schema objects.'},
+     {value:'Z',label:'SELECT',feedback:'SELECT queries data.'},
+    ],
+   },
+  ]}}}}}
+ };
+ const localTemplates={classes:{text:{className:'quiz-text-sm'}},quizTemplates:{'synthetic-native-quiz':nativeHtml}};
+ let app;const root=setup();
+ await act(async()=>{app=mountArchivedComponent(root,record,localTemplates);});
+ const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
+ assert.ok(getQuiz().textContent.includes('1/2'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').disabled,true);
+
+ // Open hint, select an option, then verify external in-progress reset clears selection and closes hint
+ await click(getQuiz().querySelector('[aria-label="提示"]'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]').textContent,'Think before GROUP BY');
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'true');
+ await click(button(getQuiz(),'重新练习'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]'),null);
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'false');
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').disabled,true);
+
+ // Question 1: pick wrong answer A, open hint, check answer, verify feedback paragraphs
+ await click(getQuiz().querySelector('[aria-label="提示"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ const optAFeedback=getQuiz().querySelector('[data-quiz-value="A"] p[data-d-component="text"]');
+ const optBFeedback=getQuiz().querySelector('[data-quiz-value="B"] p[data-d-component="text"]');
+ const optCFeedback=getQuiz().querySelector('[data-quiz-value="C"] p[data-d-component="text"]');
+ assert.equal(optAFeedback.textContent,'ORDER BY sorts output rows.');
+ assert.equal(optAFeedback.className,'quiz-text-sm');
+ assert.equal(optAFeedback.getAttribute('data-d-size'),'sm');
+ assert.equal(optAFeedback.style.color,'var(--color-text-secondary)');
+ assert.equal(optBFeedback.textContent,'WHERE filters rows before grouping.');
+ assert.equal(optCFeedback,null);
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').textContent,'下一步');
+
+ // Advance to question 2 (multi_select with camelCase correctValues)
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.ok(getQuiz().textContent.includes('2/2'));
+ await click(getQuiz().querySelector('[data-quiz-value="X"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Y"]'));
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.equal(getQuiz().querySelector('[data-quiz-value="X"] p[data-d-component="text"]').textContent,'CREATE defines schema objects.');
+ assert.equal(getQuiz().querySelector('[data-quiz-value="Y"] p[data-d-component="text"]').textContent,'ALTER modifies schema objects.');
+
+ // Advance to completion summary and verify score + summary feedback paragraphs
+ await click(getQuiz().querySelector('[data-offline-quiz-action="advance"]'));
+ assert.ok(getQuiz().textContent.includes('练习已完成：答对 1 / 2 题'));
+ const summaryFeedback=[...getQuiz().querySelectorAll('p[data-d-component="text"][data-d-size="sm"]')];
+ assert.ok(summaryFeedback.some(p=>p.textContent==='你的回答：ORDER BY。ORDER BY sorts output rows.'&&p.className==='quiz-text-sm'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：WHERE。WHERE filters rows before grouping.'&&p.style.color==='var(--color-text-secondary)'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：CREATE。CREATE defines schema objects.'));
+ assert.ok(summaryFeedback.some(p=>p.textContent==='正确答案：ALTER。ALTER modifies schema objects.'));
+
+ // Restart from completion footer button resets index, answers, reviewed, hintOpen, and complete
+ const restartBtn=getQuiz().querySelector('[data-offline-quiz-action="restart"]');
+ assert.equal(restartBtn.textContent,'重新练习');
+ await click(restartBtn);
+ assert.ok(getQuiz().textContent.includes('1/2'));
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-hint]'),null);
+ assert.equal(getQuiz().querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'false');
+ assert.equal(getQuiz().querySelector('[data-offline-quiz-action="advance"]').textContent,'检查答案');
+ await act(async()=>app.unmount());
+});
+
+test('LearningQuiz fallback React branch scores, advances, resets, and preserves legacy ans behavior',async()=>{
+ const record={
+  code:`DIL.render(__dil.jsx(LearningQuiz,{title:"Fallback Quiz",questions:[
+   {
+    question:"Single choice question",
+    correct_values:["B"],
+    options:[
+     {value:"A",label:"Wrong",feedback:"Not A"},
+     {value:"B",label:"Right",feedback:"Yes B"}
+    ]
+   },
+   {
+    question:"Multi choice question",
+    type:"multi_select",
+    correctValues:["X","Y"],
+    options:[
+     {value:"X",label:"First",feedback:"X ok"},
+     {value:"Y",label:"Second",feedback:"Y ok"},
+     {value:"Z",label:"Third",feedback:"Z no"}
+    ]
+   }
+  ]}));`
+ };
+ let app;const root=setup();
+ await act(async()=>{app=mountArchivedComponent(root,record,{});});
+ const getQuiz=()=>root.querySelector('[data-offline-learning-quiz]');
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+
+ // Pick wrong option A, check answer, then reset via in-progress reset button
+ await click(getQuiz().querySelector('[data-quiz-value="A"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('请对照解析查看正确答案'));
+ assert.ok(getQuiz().textContent.includes('Not A'));
+ await click(button(getQuiz(),'重新练习'));
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+
+ // Answer Q1 correctly and advance to Q2
+ await click(getQuiz().querySelector('[data-quiz-value="B"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('回答正确'));
+ await click(button(getQuiz(),'下一步'));
+ assert.ok(getQuiz().textContent.includes('2 / 2'));
+
+ // Answer Q2 (multi_select with toggle), check answer, and advance to completion
+ await click(getQuiz().querySelector('[data-quiz-value="X"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Z"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Z"]'));
+ await click(getQuiz().querySelector('[data-quiz-value="Y"]'));
+ await click(button(getQuiz(),'检查答案'));
+ assert.ok(getQuiz().textContent.includes('回答正确'));
+ await click(button(getQuiz(),'下一步'));
+ assert.ok(getQuiz().textContent.includes('练习已完成：答对 2 / 2 题'));
+
+ // Reset from completion view returns to Q1
+ await click(button(getQuiz(),'重新练习'));
+ assert.ok(getQuiz().textContent.includes('1 / 2'));
+ assert.equal(button(getQuiz(),'检查答案').disabled,true);
+ await act(async()=>app.unmount());
+
+ // Verify legacy q.ans fallback stays active for single-question review while completion scoring keeps existing behavior
+ const legacyRecord={
+  code:`DIL.render(__dil.jsx(LearningQuiz,{title:"Legacy Ans Quiz",questions:[
+   {question:"Legacy question",ans:0,opts:["Zero","One"]}
+  ]}));`
+ };
+ const legacyRoot=setup();let legacyApp;
+ await act(async()=>{legacyApp=mountArchivedComponent(legacyRoot,legacyRecord,{});});
+ const legacyQuiz=()=>legacyRoot.querySelector('[data-offline-learning-quiz]');
+ await click(legacyQuiz().querySelector('[data-quiz-value="0"]'));
+ await click(button(legacyQuiz(),'检查答案'));
+ assert.ok(legacyQuiz().textContent.includes('回答正确'));
+ await click(button(legacyQuiz(),'下一步'));
+ assert.ok(legacyQuiz().textContent.includes('练习已完成：答对 0 / 1 题'));
+ await act(async()=>legacyApp.unmount());
 });
 
 test('repeated state updates with icons, math, code blocks, widgets, and LearningQuiz avoid DOMParser after mount',async()=>{
