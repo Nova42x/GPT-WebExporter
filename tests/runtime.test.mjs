@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {JSDOM,VirtualConsole} from 'jsdom';
 import {act} from 'react';
 import {extractConversationData} from '../src/extractor.js';
+import {createComponents} from '../src/components.js';
 import {captureStyleTemplates,mountArchivedComponent} from '../src/runtime.js';
 
 const fixture=new URL('../fixtures/mysql-live.html',import.meta.url);
@@ -303,4 +304,139 @@ test('LearningQuiz fallback React branch scores, advances, resets, and preserves
  await click(button(legacyQuiz(),'下一步'));
  assert.ok(legacyQuiz().textContent.includes('练习已完成：答对 0 / 1 题'));
  await act(async()=>legacyApp.unmount());
+});
+
+test('repeated state updates with icons, math, code blocks, widgets, and LearningQuiz avoid DOMParser after mount',async()=>{
+ const root=setup();
+ let parseCalls=0;
+ const originalParse=window.DOMParser.prototype.parseFromString;
+ window.DOMParser.prototype.parseFromString=function(...args){parseCalls++;return originalParse.apply(this,args);};
+ try{
+  const quizTemplate=`<div data-d-has-border="" class="quiz-card">
+   <div>
+    <span data-d-component="text">1/2</span>
+    <button aria-label="上一题">上一题</button>
+    <button aria-label="下一题">下一题</button>
+    <button aria-label="提示">提示</button>
+    <button aria-label="复制测验">复制测验</button>
+    <button aria-label="分享">分享</button>
+   </div>
+   <div class="MarkdownContent-prompt"><p>Prompt</p></div>
+   <div>
+    <div><div role="group"><div><span data-d-component="text">A</span></div><div class="MarkdownContent-opt"><p>Opt A</p></div></div></div>
+    <div><div role="group"><div><span data-d-component="text">B</span></div><div class="MarkdownContent-opt"><p>Opt B</p></div></div></div>
+   </div>
+   <button><span>检查答案</span></button>
+  </div>`;
+  const customTemplates={
+   resourceMap:{'https://cdn.example/img.png':'data:image/png;base64,AA=='},
+   icons:{check:{html:'<path d="M5 12l5 5L20 7"></path>',fill:'none',stroke:'currentColor',strokeWidth:'2'},unused:{html:'<path d="M0 0"></path>',fill:'none'}},
+   math:{'x^2':'<span class="katex">x<sup>2</sup></span>','unused_math':'<span class="katex">unused</span>'},
+   codeBlocks:{'SELECT 1;':'<div class="contain-inline-size"><div class="chatgpt-code-scrollport"><pre><code>SELECT 1;</code></pre></div><button aria-label="启用自动换行">Wrap</button></div>','unused_code':'<pre><code>unused</code></pre>'},
+   widgetHtml:{'w-1':'<div class="custom-widget"><img src="https://cdn.example/img.png"><span>ok</span></div>','w-unused':'<div>unused</div>'},
+   quizTemplates:{'msg-memo':quizTemplate},
+  };
+  const customRecord={
+   messageId:'msg-memo',
+   clientDefinedWidgets:{'code-1':{refIndex:0},'w-1':{}},
+   contentReferences:[{category:'code_block',data:{content:'SELECT 1;',language:'sql'}}],
+   appData:{opGenui:{componentResults:{quiz1:{state:{questions:[
+    {question:'Q1',options:[{value:'A',label:'Alpha',feedback:'Correct A'},{value:'B',label:'Beta',feedback:'Wrong B'}],correct_values:['A'],hint:'Hint 1'},
+    {question:'Q2',options:[{value:'A',label:'Gamma',feedback:'Wrong A'},{value:'B',label:'Delta',feedback:'Correct B'}],correct_values:['B'],hint:'Hint 2'},
+   ]}}}}},
+   code:`DIL.render(__dil.jsx(()=>{
+    const [val,setVal]=DIL.useState(0,{key:'val'});
+    return __dil.jsx('box',null,
+     __dil.jsx('text',null,'tick:'+val),
+     __dil.jsx('slider',{min:0,max:100,value:val,onChange:setVal}),
+     __dil.jsx('icon',{name:'check'}),
+     __dil.jsx('math',{value:'x^2'}),
+     __dil.jsx('__chatgptClientDefinedWidget',{invocationId:'code-1'}),
+     __dil.jsx('__chatgptClientDefinedWidget',{invocationId:'w-1'}),
+     __dil.jsx(LearningQuiz,{__resolutionId:'quiz1'})
+    );
+   }));`,
+  };
+  let app;
+  await act(async()=>{app=mountArchivedComponent(root,customRecord,customTemplates);});
+  // Initial mount lazily parses only used templates (icon, math, codeBlock, widgetHtml, quiz cleanHTML + quiz DOM parse = 6)
+  assert.equal(parseCalls,6);
+  assert.equal(root.querySelector('[data-offline-widget="w-1"] img').getAttribute('src'),'data:image/png;base64,AA==');
+
+  parseCalls=0;
+  const slider=root.querySelector('input[type="range"]');
+  for(let i=1;i<=10;i++){
+   await act(async()=>{slider.value=String(i*10);slider.dispatchEvent(new window.Event('input',{bubbles:true}));});
+  }
+  assert.equal(app.getState().val,100);
+  assert.equal(parseCalls,0);
+
+  // CodeBlock word-wrap toggle works without invoking DOMParser
+  const codeBlock=root.querySelector('[data-offline-code-block]');
+  const pre=codeBlock.querySelector('pre');
+  const wrapBtn=codeBlock.querySelector('[aria-label="启用自动换行"]');
+  assert.equal(pre.style.whiteSpace,'pre');
+  await click(wrapBtn);
+  assert.equal(pre.style.whiteSpace,'pre-wrap');
+  assert.equal(wrapBtn.getAttribute('aria-pressed'),'true');
+  assert.equal(parseCalls,0);
+
+  // LearningQuiz interactions (select option, toggle hint, check answer, advance) invoke DOMParser zero times
+  const quiz=root.querySelector('[data-offline-learning-quiz]');
+  await click(quiz.querySelector('[data-quiz-value="A"]'));
+  assert.equal(quiz.querySelector('[data-quiz-value="A"]').getAttribute('aria-pressed'),'true');
+  await click(quiz.querySelector('[data-offline-quiz-action="hint"]'));
+  assert.ok(quiz.querySelector('[data-offline-quiz-hint]').textContent.includes('Hint 1'));
+  await click(quiz.querySelector('[data-offline-quiz-action="advance"]'));
+  assert.ok(quiz.textContent.includes('Correct A'));
+  await click(quiz.querySelector('[data-offline-quiz-action="advance"]'));
+  assert.ok(quiz.textContent.includes('2/2'));
+  assert.equal(parseCalls,0);
+
+  await act(async()=>app.unmount());
+ }finally{
+  window.DOMParser.prototype.parseFromString=originalParse;
+ }
+});
+
+test('cleanHTML sanitizes active content and unmapped URLs, caches per instance, and bypasses cache for custom resources',()=>{
+ setup();
+ let parseCalls=0;
+ const originalParse=window.DOMParser.prototype.parseFromString;
+ window.DOMParser.prototype.parseFromString=function(...args){parseCalls++;return originalParse.apply(this,args);};
+ try{
+  const resourceMap={'https://example.com/mapped.png':'data:image/png;base64,BBBB'};
+  const templatesA=Object.freeze({resourceMap});
+  const templatesB=Object.freeze({resourceMap:{'https://example.com/mapped.png':'data:image/png;base64,CCCC'}});
+  const {cleanHTML:cleanA}=createComponents(templatesA);
+  const {cleanHTML:cleanB}=createComponents(templatesB);
+  const dirty='<div onclick="evil()" onmouseover="x()"><script>alert(1)</script><img src="https://example.com/mapped.png"><img src="https://evil.example/unmapped.png"><a href="https://evil.example/link">x</a><a href="#local">ok</a></div>';
+
+  const first=cleanA(dirty,templatesA.resourceMap);
+  assert.equal(parseCalls,1);
+  assert.ok(!first.includes('<script'));
+  assert.ok(!first.includes('onclick'));
+  assert.ok(!first.includes('onmouseover'));
+  assert.ok(first.includes('src="data:image/png;base64,BBBB"'));
+  assert.ok(!first.includes('https://evil.example/unmapped.png'));
+  assert.ok(!first.includes('https://evil.example/link'));
+  assert.ok(first.includes('href="#local"'));
+
+  // Cached call with same templates.resourceMap returns identical output without DOMParser
+  const second=cleanA(dirty,templatesA.resourceMap);
+  assert.equal(second,first);
+  assert.equal(parseCalls,1);
+
+  // Passing a different resources object bypasses the default cache
+  const custom=cleanA(dirty,{'https://example.com/mapped.png':'data:image/png;base64,DDDD'});
+  assert.equal(parseCalls,2);
+  assert.ok(custom.includes('src="data:image/png;base64,DDDD"'));
+
+  // Separate createComponents instance has its own isolated cache
+  const otherInstance=cleanB(dirty,templatesB.resourceMap);
+  assert.equal(parseCalls,3);
+  assert.ok(otherInstance.includes('src="data:image/png;base64,CCCC"'));
+ }finally{
+  window.DOMParser.prototype.parseFromString=originalParse;
+ }
 });

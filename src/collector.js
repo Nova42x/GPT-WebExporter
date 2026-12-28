@@ -26,20 +26,35 @@ function findScrollport(root, document) {
   return document.scrollingElement;
 }
 
+export function indexComponentsById(components) {
+  const componentsById=new Map();
+  const index=(id,component)=>{if(id&&!componentsById.has(id))componentsById.set(id,component);};
+  for(const component of components||[]){
+    index(component.messageId,component);
+    if(Array.isArray(component.messageIds))for(const id of component.messageIds)index(id,component);
+    if(Array.isArray(component.sourceMessageIds))for(const id of component.sourceMessageIds)index(id,component);
+  }
+  return componentsById;
+}
+
 export async function collectSnapshot(document, {loadHistory=false,onProgress=()=>{},signal,job}={}) {
   const initialPath=document.location?.pathname;
   const assertActive=()=>{if(signal?.aborted)throw new Error('导出已取消');if(document.location?.pathname!==initialPath)throw new Error('导出期间切换了对话，请在目标对话重新导出。');};
   const warnings=[];
   const cached=new Map();
-  const remember=()=>messageRoots(document).forEach(root=>{
-    const id=messageId(root);const role=messageRole(root);
-    if(id&&['user','assistant'].includes(role)){
-      const copy=root.cloneNode(true);
-      if(role==='user')copy.querySelectorAll('button').forEach(e=>{if(/复制消息|编辑消息|Copy message|Edit message/.test(e.getAttribute('aria-label')||''))e.remove();});
-      cached.set(id,{id,role,orderKey:root.getAttribute('data-content-search-unit-key')||root.getAttribute('data-chatgpt-search-unit-key')||'',html:sanitizeHtml(document,copy.outerHTML)});
-    }
-  });
-  remember();
+  const remember=()=>{
+    const roots=messageRoots(document);
+    roots.forEach(root=>{
+      const id=messageId(root);const role=messageRole(root);
+      if(id&&['user','assistant'].includes(role)){
+        const copy=root.cloneNode(true);
+        if(role==='user')copy.querySelectorAll('button').forEach(e=>{if(/复制消息|编辑消息|Copy message|Edit message/.test(e.getAttribute('aria-label')||''))e.remove();});
+        cached.set(id,{id,role,orderKey:root.getAttribute('data-content-search-unit-key')||root.getAttribute('data-chatgpt-search-unit-key')||'',html:sanitizeHtml(document,copy.outerHTML)});
+      }
+    });
+    return roots;
+  };
+  const initialRoots=remember();
   const currentId=document.location?.pathname?.match(/\/c\/([^/?]+)/)?.[1];
   const refreshSource=async()=>{
     onProgress('刷新当前对话的源码数据');
@@ -57,7 +72,7 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   }
   const initialIds=new Set([...cached.values()].map(m=>m.id));
   const allLoaded=initialSource.messages.length>0&&!initialSource.pageInfo?.has_previous_page&&!initialSource.pageInfo?.has_next_page&&initialSource.messages.every(m=>initialIds.has(m.id));
-  const scrollport=findScrollport(messageRoots(document)[0],document);
+  const scrollport=findScrollport((refreshed?messageRoots(document):initialRoots)[0],document);
   const originalTop=scrollport?.scrollTop;
   if(loadHistory&&scrollport&&!allLoaded){
     try {
@@ -111,10 +126,17 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   assertActive();
   const messages=restrictToCurrentMessages([...cached.values()],source,currentId,warnings);
   if(messages.every(m=>order.has(m.id)))messages.sort((a,b)=>order.get(a.id)-order.get(b.id));
+  const currentRoots=messageRoots(document);
+  const rootsById=new Map();
+  for(const root of currentRoots){
+    const id=messageId(root);
+    if(id&&!rootsById.has(id))rootsById.set(id,root);
+  }
+  const componentsById=indexComponentsById(components);
   for(const message of messages){
     if(message.role!=='assistant')continue;
-    message.component=components.find(c=>c.messageId===message.id || c.messageIds?.includes(message.id) || c.sourceMessageIds?.includes(message.id));
-    const root=messageRoots(document).find(root=>messageId(root)===message.id);
+    message.component=componentsById.get(message.id);
+    const root=rootsById.get(message.id);
     if(message.component&&root)message.component=captureControlState(message.component,root);
   }
   if(!messages.length)throw new Error('没有找到当前对话消息。请打开完整的 ChatGPT 对话页面，等待回复完成后重试。');
@@ -146,7 +168,7 @@ export async function collectSnapshot(document, {loadHistory=false,onProgress=()
   const htmlAttrs={};
   for(const key of ['class','lang','dir','data-theme','style']){const value=document.documentElement.getAttribute(key);if(value!==null)htmlAttrs[key]=value;}
   const selectedIds=new Set(messages.map(m=>m.id));
-  const selectedRoots=messageRoots(document).filter(root=>selectedIds.has(messageId(root)));
+  const selectedRoots=currentRoots.filter(root=>selectedIds.has(messageId(root)));
   const renderer=selectedRoots.map(root=>root.querySelector('[data-d-inline-reveal]')).find(Boolean);
   const effectiveTheme=renderer?.closest('[data-theme]')?.getAttribute('data-theme');
   if(effectiveTheme)htmlAttrs['data-theme']=effectiveTheme;

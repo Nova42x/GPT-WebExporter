@@ -53,6 +53,14 @@ export function createRuntime(record={},templates={},options={}) {
     const confirmed=saved?.confirmed_answer_indices||[];
     const [index,setIndex]=useState(server?.current_index??(confirmed.length?Math.min(Math.max(...confirmed),questions.length-1):0));
     const [answers,setAnswers]=useState(()=>Object.fromEntries((server?.answers||[]).map(a=>[a.index,a.selected_values||[]]))),[reviewed,setReviewed]=useState(()=>Object.fromEntries(confirmed.map(i=>[i,true]))),[complete,setComplete]=useState(server?.phase==='results'),[hintOpen,setHintOpen]=useState(server?.hint_open||false);
+    const nativeTemplate=templates.quizTemplates?.[record.messageId];
+    const nativeSkeleton=React.useMemo(()=>{
+      if(!nativeTemplate)return null;
+      // Keep the actual native widget skeleton: header navigation, rich prompt,
+      // circular option markers, feedback column, rounded card and footer.
+      const doc=new DOMParser().parseFromString(cleanHTML(nativeTemplate,templates.resourceMap),'text/html');
+      return doc.body.firstElementChild;
+    },[nativeTemplate]);
     const q=questions[index];
     if(!q)return null;
     const getCorrectValues=(item,includeLegacyAns=false)=>item.correct_values||item.correctValues||(includeLegacyAns&&item.ans!=null?[String(item.ans)]:[]);
@@ -65,11 +73,8 @@ export function createRuntime(record={},templates={},options={}) {
     const isCorrect=isAnswerCorrect(selected,correct);
     const select=value=>setAnswers(a=>({...a,[index]:(q.type||q.question_type)==='multi_select'?(selected.includes(value)?selected.filter(v=>v!==value):[...selected,value]):[value]}));
     const B=registry.box,R=registry.row,T=registry.text;
-    const nativeTemplate=templates.quizTemplates?.[record.messageId];
-    if(nativeTemplate) {
-      // Keep the actual native widget skeleton: header navigation, rich prompt,
-      // circular option markers, feedback column, rounded card and footer.
-      const doc=new DOMParser().parseFromString(cleanHTML(nativeTemplate,templates.resourceMap),'text/html'),card=doc.body.firstElementChild;
+    if(nativeSkeleton) {
+      const card=nativeSkeleton.cloneNode(true),doc=card.ownerDocument;
       const appendFeedbackParagraph=(parent,text)=>{const feedback=doc.createElement('p');feedback.className=templates.classes?.text?.className||'';feedback.setAttribute('data-d-component','text');feedback.setAttribute('data-d-size','sm');feedback.style.color='var(--color-text-secondary)';feedback.textContent=text;parent.append(feedback);};
       const prompt=card.querySelector('[class*="MarkdownContent"]');if(prompt){const p=prompt.querySelector('p')||prompt;p.textContent=q.question||q.prompt||q.q||q.title;}
       for(const text of card.querySelectorAll('[data-d-component="text"]'))if(/^\d+\/\d+$/.test(text.textContent.trim()))text.textContent=`${index+1}/${questions.length}`;
